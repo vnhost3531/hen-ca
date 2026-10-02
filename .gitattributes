@@ -1,0 +1,15 @@
+# Text files stay LF in the working tree: Windows checkouts used to mix LF and CRLF.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.mp3 binary
+*.wav binary
+*.ttf binary
+*.otf binary
+*.keystore binary
+*.zip binary
+*.7z binary

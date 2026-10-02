@@ -1,0 +1,54 @@
+{
+  "expo": {
+    "name": "Đặt lịch App",
+    "slug": "hen-ca",
+    "version": "1.0.1",
+    "icon": "./public/icon-512.png",
+    "orientation": "portrait",
+    "scheme": "henca",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-router",
+      "./plugins/with-no-png-crunch.js",
+      [
+        "expo-notifications",
+        {
+          "color": "#4F46E5",
+          "sounds": [
+            "./assets/sounds/event_deleted.wav",
+            "./app/custom/custom_sound.wav",
+            "./app/custom/chat_sound.wav"
+          ]
+        }
+      ],
+      "expo-font"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.henca.mobile"
+    },
+    "android": {
+      "googleServicesFile": "./google-services.json",
+      "package": "com.henca.mobile",
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./public/icon-maskable-512.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": [
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "43e7ce27-e0ac-48f6-9ffe-1a540e7e2215"
+      }
+    },
+    "owner": "sieunhan3531"
+  }
+}

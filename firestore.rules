@@ -1,0 +1,165 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function member(projectId) { return signedIn() && exists(/databases/$(database)/documents/projects/$(projectId)/members/$(request.auth.uid)); }
+    function projectExists(projectId) { return exists(/databases/$(database)/documents/projects/$(projectId)); }
+    function projectOwner(projectId) { return get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid; }
+    function commonSchedule(projectId) { return projectId == '_common'; }
+    function validProjectName(data) { return data.name is string && data.name.size() > 0 && data.name.size() <= 100; }
+    function validMessage(data) {
+      return data.authorId == request.auth.uid && data.body is string && data.body.size() > 0 && data.body.size() <= 1000;
+    }
+    function directParticipant(data, uid) { return data.participants is list && uid in data.participants; }
+    function validDirectChat(data) {
+      return data.keys().hasOnly(['participants', 'updatedAt', 'lastMessage', 'lastSenderId'])
+        && data.participants is list && data.participants.size() == 2
+        && data.participants[0] is string && data.participants[1] is string && data.participants[0] != data.participants[1]
+        && data.updatedAt is timestamp
+        && ((data.lastMessage is string && data.lastMessage.size() > 0 && data.lastMessage.size() <= 1000
+          && data.lastSenderId is string && directParticipant(data, data.lastSenderId))
+          || (data.lastMessage == null && data.lastSenderId == null));
+    }
+    function validDirectMessage(data, chat) {
+      return data.keys().hasOnly(['senderId', 'senderName', 'recipientId', 'body', 'createdAt'])
+        && data.senderId == request.auth.uid && data.senderName is string && data.senderName.size() > 0 && data.senderName.size() <= 50
+        && data.recipientId is string && data.recipientId != request.auth.uid && directParticipant(chat, data.recipientId)
+        && data.body is string && data.body.size() > 0 && data.body.size() <= 1000 && data.createdAt is timestamp;
+    }
+    function validEvent(data) {
+      // durationMinutes and groupNotes are retired: still accepted when present so
+      // older app builds keep working, but never required by the current client.
+      return data.title is string && data.title.size() > 0
+        && data.startsAt is timestamp
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20))
+        && (!('durationMinutes' in data) || (data.durationMinutes is int && data.durationMinutes > 0))
+        && data.description is string && data.description.size() <= 100
+        && data.type in ['solo', 'duet', 'spoken', 'group']
+        && (!('groupNotes' in data) || (data.groupNotes is string))
+        && data.reminderSentAt == null
+        && data.status == 'scheduled';
+    }
+    function validRecorderPayroll(entry) {
+      return entry is map
+        && entry.keys().hasOnly(['commissionPercent', 'baseSalary', 'errors', 'advance'])
+        && entry.commissionPercent is number && entry.commissionPercent >= 0 && entry.commissionPercent <= 100
+        && entry.baseSalary is number && entry.baseSalary >= 0 && entry.baseSalary <= 1000000
+        && entry.errors is int && entry.errors >= 0 && entry.errors <= 500
+        && entry.advance is number && entry.advance >= 0 && entry.advance <= 1000000;
+    }
+    match /users/{uid} {
+      allow read, create, update: if signedIn() && request.auth.uid == uid;
+      allow delete: if false;
+      match /pushTokens/{id} {
+        allow write: if signedIn() && request.auth.uid == uid;
+      }
+      match /eventTrash/{id} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn() && request.auth.uid == uid
+          && (commonSchedule(request.resource.data.projectId) || (projectExists(request.resource.data.projectId) && projectOwner(request.resource.data.projectId)))
+          && request.resource.data.projectId is string
+          && request.resource.data.eventId is string
+          && request.resource.data.title is string
+          && request.resource.data.event is map
+          && request.resource.data.deletedAt is timestamp
+          && (!('expiresAt' in request.resource.data) || request.resource.data.expiresAt is timestamp);
+        allow delete: if signedIn() && request.auth.uid == uid;
+        allow update: if false;
+      }
+    }
+    // All app users share the same projects. Spark clients fan out notifications
+    // to registered devices, so collection-group token reads must be allowed.
+    // This does not expose the private /users profile documents (legacy emails).
+    match /{path=**}/pushTokens/{id} {
+      allow read: if signedIn();
+    }
+    match /projects/{pid} {
+      allow create: if signedIn() && validProjectName(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerName is string && request.resource.data.ownerName.size() > 0 && request.resource.data.ownerName.size() <= 50
+        && request.resource.data.keys().hasOnly(['name', 'ownerId', 'ownerName', 'createdAt', 'memberIds'])
+        && (!('memberIds' in request.resource.data) || request.resource.data.memberIds == [request.auth.uid]);
+      allow read: if signedIn();
+      allow update: if signedIn() && resource.data.ownerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && validProjectName(request.resource.data);
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+      match /members/{uid} {
+        allow read: if member(pid);
+        allow create: if signedIn() && uid == request.auth.uid && getAfter(/databases/$(database)/documents/projects/$(pid)).data.ownerId == request.auth.uid;
+        allow update, delete: if false;
+      }
+      match /events/{eid} {
+        // Events are shared app-wide. Allowing signed-in reads also makes a
+        // stale cached project resolve to an empty event list after deletion.
+        allow read: if signedIn();
+        allow create: if signedIn() && (commonSchedule(pid) || projectOwner(pid)) && request.resource.data.createdBy == request.auth.uid && validEvent(request.resource.data);
+        allow update: if signedIn() && (commonSchedule(pid) || projectOwner(pid))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'startsAt', 'title', 'phoneNumber', 'reminderSentAt', 'type', 'description', 'recordingStartedAt', 'recordingBy', 'completedAmount', 'completedSongCount', 'quickTakeSongCount', 'quickTakeDoneSongCount', 'quickTakeSongEditHistory', 'completionNotes', 'completedAt', 'completionEditHistory', 'completionSongEditHistory', 'recorderEditHistory', 'scheduleEditHistory', 'cancellationNotes', 'cancelledAt'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title']) || (request.resource.data.title is string && request.resource.data.title.size() > 0))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['phoneNumber']) || (request.resource.data.phoneNumber is string && request.resource.data.phoneNumber.size() <= 20))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title', 'phoneNumber']) || (!('status' in resource.data) || resource.data.status == 'scheduled'))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['scheduleEditHistory']) || (request.resource.data.scheduleEditHistory is list && request.resource.data.scheduleEditHistory.size() == resource.data.get('scheduleEditHistory', []).size() + 1 && request.resource.data.status == 'scheduled'))
+          && (!('status' in request.resource.data) || request.resource.data.status in ['scheduled', 'cancelled', 'recording', 'not-arrived', 'completed'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['startsAt']) || ((!('status' in resource.data) || resource.data.status == 'scheduled') && request.resource.data.status == 'scheduled' && request.resource.data.startsAt is timestamp && request.resource.data.reminderSentAt == null))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['reminderSentAt']) || (request.resource.data.diff(resource.data).affectedKeys().hasAny(['startsAt']) && request.resource.data.reminderSentAt == null))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['quickTakeSongCount']) || (request.resource.data.status == 'completed' && ((!('status' in resource.data) || resource.data.status != 'completed') || (resource.data.status == 'completed' && request.resource.data.diff(resource.data).affectedKeys().hasAny(['quickTakeSongEditHistory']) && request.resource.data.quickTakeSongEditHistory is list && request.resource.data.quickTakeSongEditHistory.size() == resource.data.get('quickTakeSongEditHistory', []).size() + 1))))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['quickTakeSongEditHistory']) || (request.resource.data.status == 'completed' && request.resource.data.quickTakeSongEditHistory is list && request.resource.data.quickTakeSongEditHistory.size() == resource.data.get('quickTakeSongEditHistory', []).size() + 1))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['quickTakeDoneSongCount']) || (request.resource.data.status == 'completed' && request.resource.data.quickTakeSongCount is int && request.resource.data.quickTakeDoneSongCount is int && request.resource.data.quickTakeDoneSongCount >= 1 && request.resource.data.quickTakeDoneSongCount <= request.resource.data.quickTakeSongCount))
+          && (!('type' in request.resource.data) || request.resource.data.type in ['solo', 'duet', 'spoken', 'group'])
+          && (!('description' in request.resource.data) || (request.resource.data.description is string && request.resource.data.description.size() <= 100))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['type', 'description']) || ((request.resource.data.status == 'recording' && resource.data.status != 'recording') || (request.resource.data.status == 'completed' && resource.data.status != 'completed') || ((!('status' in resource.data) || resource.data.status == 'scheduled') && request.resource.data.status == 'scheduled' && request.resource.data.diff(resource.data).affectedKeys().hasAny(['scheduleEditHistory']))))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['recordingBy']) || request.resource.data.recordingBy in ['Sơn', 'Duy Anh', 'Duy'])
+          && (request.resource.data.status != 'recording' || (request.resource.data.recordingBy in ['Sơn', 'Duy Anh', 'Duy'] && request.resource.data.recordingStartedAt is timestamp))
+          && (request.resource.data.status != 'cancelled' || (request.resource.data.cancellationNotes is string && request.resource.data.cancellationNotes.size() <= 500 && request.resource.data.cancelledAt is timestamp))
+          && (request.resource.data.status != 'completed' || (request.resource.data.completedAmount is number && request.resource.data.completedAmount >= 0 && (!('completedSongCount' in request.resource.data) || (request.resource.data.completedSongCount is int && request.resource.data.completedSongCount >= 1)) && (!('quickTakeSongCount' in request.resource.data) || request.resource.data.quickTakeSongCount == null || (request.resource.data.quickTakeSongCount is int && request.resource.data.quickTakeSongCount >= 1 && request.resource.data.completedSongCount is int && request.resource.data.quickTakeSongCount <= request.resource.data.completedSongCount)) && request.resource.data.completionNotes is string && request.resource.data.completionNotes.size() <= 500 && request.resource.data.completedAt is timestamp));
+        allow delete: if signedIn() && (commonSchedule(pid) || (projectExists(pid) && projectOwner(pid)));
+        match /comments/{cid} {
+          allow read: if signedIn() && (commonSchedule(pid) || projectExists(pid));
+          allow create: if signedIn() && (commonSchedule(pid) || projectExists(pid)) && exists(/databases/$(database)/documents/projects/$(pid)/events/$(eid)) && validMessage(request.resource.data);
+          allow update: if false;
+          allow delete: if signedIn() && (commonSchedule(pid) || (projectExists(pid) && (get(/databases/$(database)/documents/projects/$(pid)/events/$(eid)).data.createdBy == request.auth.uid || projectOwner(pid))));
+        }
+      }
+      match /messages/{mid} {
+        allow read: if signedIn() && (commonSchedule(pid) || projectExists(pid));
+        allow create: if signedIn() && (commonSchedule(pid) || projectExists(pid)) && validMessage(request.resource.data);
+        allow update, delete: if false;
+      }
+      // Thống kê lương theo tháng của người thu (hoa hồng, lương cơ bản, số lỗi).
+      match /payroll/{monthKey} {
+        allow read: if signedIn() && (commonSchedule(pid) || projectExists(pid));
+        allow write: if signedIn() && (commonSchedule(pid) || projectOwner(pid))
+          && monthKey.matches('^[0-9]{4}-[0-9]{2}$')
+          && request.resource.data.keys().hasOnly(['recorders', 'updatedAt', 'commissionPercent', 'baseSalary', 'errors'])
+          && request.resource.data.recorders is map
+          && request.resource.data.recorders.keys().hasOnly(['Duy Anh', 'Duy'])
+          && (!request.resource.data.recorders.keys().hasAny(['Duy Anh']) || validRecorderPayroll(request.resource.data.recorders['Duy Anh']))
+          && (!request.resource.data.recorders.keys().hasAny(['Duy']) || validRecorderPayroll(request.resource.data.recorders['Duy']))
+          && request.resource.data.updatedAt is timestamp;
+      }
+    }
+    match /projectInvites/{iid} {
+      // Invitations are retired; keep legacy invite email addresses private.
+      allow read, write: if false;
+    }
+    match /directChats/{chatId} {
+      allow get: if signedIn() && directParticipant(resource.data, request.auth.uid);
+      allow list: if signedIn() && request.auth.uid in resource.data.participants;
+      allow create: if signedIn() && validDirectChat(request.resource.data) && directParticipant(request.resource.data, request.auth.uid);
+      allow update: if signedIn() && directParticipant(resource.data, request.auth.uid) && validDirectChat(request.resource.data)
+        && request.resource.data.participants == resource.data.participants
+        && (request.resource.data.lastSenderId == request.auth.uid
+          || (request.resource.data.lastMessage == null && request.resource.data.lastSenderId == null))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt', 'lastMessage', 'lastSenderId']);
+      allow delete: if false;
+      match /messages/{messageId} {
+        allow read: if signedIn() && directParticipant(get(/databases/$(database)/documents/directChats/$(chatId)).data, request.auth.uid);
+        allow create: if signedIn() && validDirectMessage(request.resource.data, getAfter(/databases/$(database)/documents/directChats/$(chatId)).data)
+          && directParticipant(getAfter(/databases/$(database)/documents/directChats/$(chatId)).data, request.auth.uid);
+        allow update: if false;
+        allow delete: if signedIn() && directParticipant(get(/databases/$(database)/documents/directChats/$(chatId)).data, request.auth.uid);
+      }
+    }
+  }
+}

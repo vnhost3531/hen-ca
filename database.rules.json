@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "presence": {
+      ".read": "auth != null",
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "!newData.exists() || (newData.hasChildren(['displayName', 'online']) && newData.child('displayName').isString() && newData.child('displayName').val().length <= 50 && newData.child('online').isBoolean() && (!newData.hasChild('lastSeen') || newData.child('lastSeen').isNumber()))"
+      }
+    }
+  }
+}
