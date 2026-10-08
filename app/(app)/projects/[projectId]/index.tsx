@@ -1,13 +1,15 @@
 import React, {useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
-import {ActivityIndicator, Animated, AppState, Easing, Image, Linking, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, SectionList, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle} from 'react-native';
+import {ActivityIndicator, Animated, AppState, Easing, Image, Linking, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable,  SectionList, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle} from 'react-native';
 import {SafeAreaModal as Modal} from '@/components/SafeAreaModal';
 import {router, useFocusEffect, useIsFocused, useLocalSearchParams} from 'expo-router';
 import {useBottomTabBarHeight} from 'expo-router/js-tabs';
 import {Button, Card, DesktopCompactProvider, Field, useAppStyles} from '@/components/ui';
 import {KeyboardModalContent} from '@/components/KeyboardModalContent';
+import {EventJourney} from '@/components/EventJourney';
+import {eventDateLabel,eventDayRange,eventOccursOnDay,eventDeadline,isMultiDayEvent} from '@/lib/multiDayEvents';
 import {MonthGrid} from '@/components/MonthGrid';
 import {useTheme} from '@/context/ThemeContext';
-import {COMMON_EVENTS_PROJECT_ID, completeEvent, createEvent, deleteEvent, getEventCounts, restoreCancelledEvent, setEventStatus, startRecording, subscribeEventsInRange, subscribeOverdueEvents, subscribePinnedEvents} from '@/services/events';
+import {COMMON_EVENTS_PROJECT_ID, completeEvent, createEvent, deleteEvent, getEventCounts, restoreCancelledEvent, setEventStatus, startRecording, subscribeMultiDayEvents, subscribeEventsInRange, subscribeOverdueEvents, subscribePinnedEvents} from '@/services/events';
 import {EVENT_LABELS, EventStatus, EventType, ProjectEvent} from '@/lib/types';
 import {validateRecordingForm} from '@/lib/validation';
 import {useAuth} from '@/context/AuthContext';
@@ -46,7 +48,7 @@ function colorWithOpacity(color:string,opacity:number){
 const statusLabel: Partial<Record<EventStatus,string>> = {cancelled:'Khách hủy', recording:'Đang thu', 'not-arrived':'Chưa tới'};
 type StatusColors={dangerText:string;successText:string;notArrived:string;ink:string};
 const statusColor=(colors:StatusColors,status:EventStatus)=>status==='cancelled'?colors.dangerText:status==='recording'?colors.successText:status==='not-arrived'?colors.notArrived:colors.ink;
-const isOverdueEvent=(event:ProjectEvent,now:number)=>event.startsAt.toMillis()<now&&(event.status??'scheduled')==='scheduled';
+const isOverdueEvent=(event:ProjectEvent,now:number)=>!isMultiDayEvent(event)&&eventDeadline(event)<now&&(event.status??'scheduled')==='scheduled';
 type ScheduleTopButtonHandle={setVisible:(visible:boolean)=>void};
 type ScheduleFormItem={kind:'form';dayNumber:number};
 type ScheduleEmptyItem={kind:'empty';dayNumber:number};
@@ -55,7 +57,7 @@ type ScheduleSection={title:string;data:ScheduleListItem[];dayNumber?:number};
 type EventRangeSubscription={startDay:number;endDay:number;unsubscribe:()=>void;active:boolean;retainData:boolean;lastUsedAt:number};
 const MAX_ACTIVE_EVENT_RANGES=3;
 function isScheduleControl(item:ScheduleListItem):item is ScheduleFormItem|ScheduleEmptyItem{return !Array.isArray(item)&&'kind' in item;}
-const MemoScheduleEvent=React.memo(({item,renderEventItem,selectionMode,selected}:{item:ProjectEvent;renderEventItem:(item:ProjectEvent,selectionMode:boolean,selected:boolean)=>React.ReactNode;selectionMode:boolean;selected:boolean})=>renderEventItem(item,selectionMode,selected));
+const MemoScheduleEvent=React.memo(({item,renderEventItem,selectionMode,selected,dayNumber}:{item:ProjectEvent;renderEventItem:(item:ProjectEvent,selectionMode:boolean,selected:boolean,dayNumber?:number)=>React.ReactNode;selectionMode:boolean;selected:boolean;dayNumber?:number})=>renderEventItem(item,selectionMode,selected,dayNumber));
 MemoScheduleEvent.displayName='MemoScheduleEvent';
 const WEB_EVENT_CARD_WIDTH=360;
 const SCHEDULE_ACCENT_BLUE='#0B4A8A';
@@ -189,7 +191,7 @@ const EventActionModals=React.forwardRef<EventActionModalHandle,{projectId:strin
   async function cancelEvent(){
     if(!cancelling||savingCancellation||cancellationSubmitting.current)return;
     cancellationSubmitting.current=true;setSavingCancellation(true);
-    try{await setEventStatus(projectId,cancelling.id,'cancelled',cancellationNotes,{title:cancelling.title,startsAt:cancelling.startsAt.toDate()});setCancelling(null);setCancellationNotes('');}
+    try{await setEventStatus(projectId,cancelling.id,'cancelled',cancellationNotes,{title:cancelling.title,startsAt:cancelling.startsAt.toDate(),dateLabel:isMultiDayEvent(cancelling)?eventDateLabel(cancelling):undefined});setCancelling(null);setCancellationNotes('');}
     catch(error){Alert.alert('Chưa cập nhật được lịch',error instanceof Error?error.message:'Hãy thử lại.');}
     finally{cancellationSubmitting.current=false;setSavingCancellation(false);}
   }
@@ -410,9 +412,11 @@ export default function ProjectHome() {
     const firstDay=scheduleStartDay;
     ensureEventRange(firstDay,firstDay+15,true);
     const overdueThrough=startOfVietnamDay(new Date((firstDay+1)*86400000));
+    const stopMultiDay=subscribeMultiDayEvents(projectId,startOfVietnamDay(new Date(firstDay*86400000)),items=>setEventBuckets(current=>({...current,multiDay:items})),error=>console.info('Could not load multi-day events.',error));
     const stopOverdue=subscribeOverdueEvents(projectId,overdueThrough,items=>setEventBuckets(current=>({...current,overdue:items})),error=>console.info('Could not load overdue events.',error));
     const stopPinned=isCommonSchedule?subscribePinnedEvents(COMMON_EVENTS_PROJECT_ID,items=>setEventBuckets(current=>({...current,pinned:items})),error=>console.info('Could not load active events.',error)):undefined;
     return()=>{
+      stopMultiDay();
       stopOverdue();
       stopPinned?.();
       ranges.forEach(range=>{range.active=false;range.unsubscribe();});
@@ -433,7 +437,7 @@ export default function ProjectHome() {
     let next:number|undefined;
     for(const event of events){
       if((event.status??'scheduled')!=='scheduled')continue;
-      const boundary=nextAppointmentColorChangeAt(event.startsAt.toDate(),now);
+      const boundary=isMultiDayEvent(event)?startOfVietnamDay(new Date(now)).getTime()+86400000:nextAppointmentColorChangeAt(event.startsAt.toDate(),now);
       if(boundary!==undefined&&(next===undefined||boundary<next))next=boundary;
     }
     return next;
@@ -475,7 +479,7 @@ export default function ProjectHome() {
     statusPendingRef.current=true;
     setStatusBusyEventId(event.id);
     try{
-      if(action==='restore')await restoreCancelledEvent(projectId,event.id,{title:event.title,startsAt:event.startsAt.toDate()});
+      if(action==='restore')await restoreCancelledEvent(projectId,event.id,{title:event.title,startsAt:event.startsAt.toDate(),dateLabel:isMultiDayEvent(event)?eventDateLabel(event):undefined});
       else{
         await setEventStatus(projectId,event.id,'not-arrived');
         const phone=event.phoneNumber?.trim();
@@ -491,7 +495,7 @@ export default function ProjectHome() {
     const statusBusy=statusBusyEventId===event.id;
     const status=event.status??'scheduled';
     const options:ScheduleActionOption[]=[];
-    if(isCommonSchedule&&isOwner){
+    if(isCommonSchedule&&isOwner&&!isMultiDayEvent(event)){
       if(status==='scheduled'&&!!event.phoneNumber?.trim())options.push({label:'Chưa tới',icon:'call-outline',color:colors.notArrived,disabled:statusBusy,onPress:()=>void runEventStatus(event,'not-arrived')});
       if(status==='scheduled'||status==='not-arrived')options.push({label:'Khách hủy',icon:'close-circle-outline',color:colors.mutedButtonText,disabled:statusBusy,onPress:()=>actionModalsRef.current?.openCancellation(event)});
       if(status==='cancelled')options.push({label:'Khách trở lại',icon:'refresh-outline',color:colors.successText,disabled:statusBusy,onPress:()=>void runEventStatus(event,'restore')});
@@ -549,26 +553,25 @@ export default function ProjectHome() {
   const monthStats=useMemo(()=>{
     const stats=new Map<number,{done:number;remaining:number}>();
     for(const event of events){
-      const day=vietnamDayNumber(event.startsAt.toDate());
-      if(day<today&&!isOverdueEvent(event,now))continue;
-      if(day>=scheduleEndDay)continue;
-      const current=stats.get(day)??{done:0,remaining:0};
+      const {first,last}=eventDayRange(event);
       const status=event.status??'scheduled';
-      stats.set(day,{
-        done:current.done+(status==='completed'?1:0),
-        remaining:current.remaining+(status==='scheduled'||status==='recording'||status==='not-arrived'?1:0),
-      });
+      for(let day=first;day<=last&&day<scheduleEndDay;day++){
+        if(day<today&&!isOverdueEvent(event,now))continue;
+        const current=stats.get(day)??{done:0,remaining:0};
+        stats.set(day,{done:current.done+(status==='completed'?1:0),remaining:current.remaining+(['scheduled','recording','not-arrived'].includes(status)?1:0)});
+      }
     }
     return stats;
   },[events,today,now,scheduleEndDay]);
   const scopeEvents=useMemo(()=>events.filter(event=>{
-    const eventDay=vietnamDayNumber(event.startsAt.toDate());
+    const {first,last}=eventDayRange(event);
     const overdue=isOverdueEvent(event,now);
-    if(eventDay<today&&!overdue)return false;
-    if(eventDay>=scheduleEndDay)return false;
-    if(filterMode==='month'||filterMode==='month-events')return eventDay>=monthFirstDay&&eventDay<nextMonthFirstDay;
-    if(filterMode==='day')return eventDay===vietnamDayNumber(filterDate);
-    return eventDay>=today||overdue;
+    if(isMultiDayEvent(event)&&eventDeadline(event)<=now)return false;
+    if(last<today&&!overdue)return false;
+    if(first>=scheduleEndDay)return false;
+    if(filterMode==='month'||filterMode==='month-events')return first<nextMonthFirstDay&&last>=monthFirstDay;
+    if(filterMode==='day')return eventOccursOnDay(event,vietnamDayNumber(filterDate));
+    return last>=today||overdue;
   }),[events,filterDate,filterMode,today,monthFirstDay,nextMonthFirstDay,scheduleEndDay,now]);
   const countEvents=filterMode==='all'?events:scopeEvents;
   const totalEventCount=filterMode==='all'?(eventCounts?.total??countEvents.length):countEvents.length;
@@ -625,9 +628,9 @@ export default function ProjectHome() {
   },[hasBlinkingEvents,scheduleBlinkOpacity]));
   const pinnedScheduleEvents=useMemo(()=>{
     const pinnedById=new Map<string,ProjectEvent>();
-    for(const event of [...(eventBuckets.pinned??[]).filter(item=>item.status==='not-arrived'),...events.filter(item=>isOverdueEvent(item,now))]){
+    for(const event of [...(eventBuckets.pinned??[]).filter(item=>item.status==='not-arrived'&&!isMultiDayEvent(item)),...events.filter(item=>isOverdueEvent(item,now)),...scopeEvents.filter(item=>isMultiDayEvent(item)&&!['completed','cancelled'].includes(item.status??'scheduled'))]){
       const day=vietnamDayNumber(event.startsAt.toDate());
-      if(day<today&&!isOverdueEvent(event,now)||day>=scheduleEndDay)continue;
+      if((isMultiDayEvent(event)?eventDeadline(event)<=now:day<today&&!isOverdueEvent(event,now))||day>=scheduleEndDay)continue;
       pinnedById.set(event.id,event);
     }
     return [...pinnedById.values()].sort((a,b)=>{
@@ -635,11 +638,18 @@ export default function ProjectHome() {
       const priorityB=isOverdueEvent(b,now)?0:1;
       return priorityA-priorityB||a.startsAt.toMillis()-b.startsAt.toMillis();
     });
-  },[eventBuckets.pinned,events,now,today,scheduleEndDay]);
+  },[eventBuckets.pinned,events,scopeEvents,now,today,scheduleEndDay]);
   const pinnedScheduleEventIds=useMemo(()=>new Set(pinnedScheduleEvents.map(event=>event.id)),[pinnedScheduleEvents]);
   const eventSections=useMemo(()=>{
+    const addToDays=(groups:Map<number,ProjectEvent[]>,event:ProjectEvent)=>{
+      if(isMultiDayEvent(event))return;
+      const {first,last}=eventDayRange(event);
+      const from=filterMode==='month-events'?monthFirstDay:filterMode==='day'?vietnamDayNumber(filterDate):today;
+      const through=filterMode==='month-events'?nextMonthFirstDay-1:filterMode==='day'?from:scheduleEndDay-1;
+      for(let day=Math.max(first,from);day<=Math.min(last,through);day++)groups.set(day,[...(groups.get(day)??[]),event]);
+    };
     if(filterMode==='month-events'){
-      const pinnedEvents=isCommonSchedule?pinnedScheduleEvents:[...overdueEvents,...visibleEvents.filter(event=>event.status==='not-arrived')].sort((a,b)=>{
+      const pinnedEvents=isCommonSchedule?pinnedScheduleEvents:[...pinnedScheduleEvents.filter(isMultiDayEvent),...overdueEvents,...visibleEvents.filter(event=>event.status==='not-arrived'&&!isMultiDayEvent(event))].sort((a,b)=>{
         const priorityA=isOverdueEvent(a,now)?0:1;
         const priorityB=isOverdueEvent(b,now)?0:1;
         return priorityA-priorityB||a.startsAt.toMillis()-b.startsAt.toMillis();
@@ -647,9 +657,9 @@ export default function ProjectHome() {
       const pinnedIds=new Set(pinnedEvents.map(event=>event.id));
       const byDay=new Map<number,ProjectEvent[]>();
       for(const event of visibleEvents){
+        if(isMultiDayEvent(event))continue;
         if(pinnedIds.has(event.id))continue;
-        const day=vietnamDayNumber(event.startsAt.toDate());
-        byDay.set(day,[...(byDay.get(day)??[]),event]);
+        addToDays(byDay,event);
       }
       const daysInMonth=new Date(monthPickerDate.getFullYear(),monthPickerDate.getMonth()+1,0).getDate();
       const sections:ScheduleSection[]=[];
@@ -665,16 +675,16 @@ export default function ProjectHome() {
         sections.push({title:formatSectionDate(new Date(dayNumber*86400000)),dayNumber,data});
       }
       return [
-        ...(pinnedEvents.length?[{title:isCommonSchedule?'Ưu tiên':'Quá giờ / Chưa tới',data:pinnedEvents}]:[]),
+        ...(pinnedEvents.length?[{title:'Ưu tiên',data:pinnedEvents}]:[]),
         ...sections,
       ];
     }
     if(isCommonSchedule&&(filterMode==='all'||filterMode==='day')){
       const byDay=new Map<number,ProjectEvent[]>();
       for(const event of visibleEvents){
+        if(isMultiDayEvent(event))continue;
         if(pinnedScheduleEventIds.has(event.id))continue;
-        const day=vietnamDayNumber(event.startsAt.toDate());
-        byDay.set(day,[...(byDay.get(day)??[]),event]);
+        addToDays(byDay,event);
       }
       const firstDay=filterMode==='all'?today:vietnamDayNumber(filterDate);
       const dayCount=filterMode==='all'?scheduleDaysCount:1;
@@ -692,7 +702,7 @@ export default function ProjectHome() {
       }
       return [...(pinnedScheduleEvents.length?[{title:'Ưu tiên',data:pinnedScheduleEvents}]:[]),...daySections];
     }
-    const pinnedEvents=isCommonSchedule?pinnedScheduleEvents:[...overdueEvents,...visibleEvents.filter(event=>event.status==='not-arrived')].sort((a,b)=>{
+    const pinnedEvents=isCommonSchedule?pinnedScheduleEvents:[...pinnedScheduleEvents.filter(isMultiDayEvent),...overdueEvents,...visibleEvents.filter(event=>event.status==='not-arrived'&&!isMultiDayEvent(event))].sort((a,b)=>{
       const priorityA=isOverdueEvent(a,now)?0:1;
       const priorityB=isOverdueEvent(b,now)?0:1;
       return priorityA-priorityB||a.startsAt.toMillis()-b.startsAt.toMillis();
@@ -700,15 +710,15 @@ export default function ProjectHome() {
     const pinnedIds=new Set([...pinnedScheduleEventIds,...pinnedEvents.map(event=>event.id)]);
     const groups=new Map<number,ProjectEvent[]>();
     for(const event of visibleEvents){
+        if(isMultiDayEvent(event))continue;
       if(pinnedIds.has(event.id))continue;
-      const day=vietnamDayNumber(event.startsAt.toDate());
-      groups.set(day,[...(groups.get(day)??[]),event]);
+      addToDays(groups,event);
     }
     return [
-      ...(pinnedEvents.length?[{title:'Quá giờ / Chưa tới',data:pinnedEvents}]:[]),
-      ...[...groups.entries()].map(([dayNumber,data])=>({title:formatSectionDate(data[0].startsAt.toDate()),dayNumber,data})),
+      ...(pinnedEvents.length?[{title:'Ưu tiên',data:pinnedEvents}]:[]),
+      ...[...groups.entries()].map(([dayNumber,data])=>({title:formatSectionDate(new Date(dayNumber*86400000)),dayNumber,data})),
     ];
-  },[createFormDay,filterDate,filterMode,isCommonSchedule,monthFirstDay,monthPickerDate,overdueEvents,pinnedScheduleEventIds,pinnedScheduleEvents,scheduleDaysCount,today,visibleEvents,now,scheduleEndDay]);
+  },[createFormDay,filterDate,filterMode,isCommonSchedule,monthFirstDay,nextMonthFirstDay,monthPickerDate,overdueEvents,pinnedScheduleEventIds,pinnedScheduleEvents,scheduleDaysCount,today,visibleEvents,now,scheduleEndDay]);
   const webEventSections=useMemo(()=>eventSections.map(section=>{
     const data:ScheduleListItem[]=[];
     let eventGroup:ProjectEvent[]=[];
@@ -736,9 +746,10 @@ export default function ProjectHome() {
     const frame=requestAnimationFrame(scrollScheduleToTop);
     return()=>cancelAnimationFrame(frame);
   },[isCommonSchedule,filterMode,filterPickerDate,scrollScheduleToTop]);
-  const renderEventItem=useCallback((item:ProjectEvent,selectionMode:boolean,selected:boolean)=>{
+  const renderEventItem=useCallback((item:ProjectEvent,selectionMode:boolean,selected:boolean,dayNumber?:number)=>{
+    const multiDay=isMultiDayEvent(item);
     const startsAt=item.startsAt.toDate();
-    const isPast=startsAt.getTime()<now;
+    const isPast=eventDeadline(item)<now;
     const isRecording=item.status==='recording';
     const isCancelled=item.status==='cancelled';
     const isNotArrived=item.status==='not-arrived';
@@ -746,8 +757,8 @@ export default function ProjectHome() {
     const isFaded=isCancelled;
     const label=isCommonSchedule?statusLabel[item.status ?? 'scheduled']:undefined;
     const wasEdited=!!item.scheduleEditHistory?.length;
-    const dateColor=isCancelled?colors.muted:isNotArrived?colors.notArrived:isRecording?colors.successText:isPast?colors.dangerText:appointmentTimeColor(startsAt,now);
-    const stripeStyle={borderLeftWidth:5,borderLeftColor:dateColor,borderTopLeftRadius:18,borderBottomLeftRadius:18};
+    const dateColor=isCancelled?colors.muted:isNotArrived?colors.notArrived:isRecording?colors.successText:isPast?colors.dangerText:multiDay?colors.brand:appointmentTimeColor(startsAt,now);
+    const stripeStyle=multiDay?{}:{borderLeftWidth:5,borderLeftColor:dateColor,borderTopLeftRadius:18,borderBottomLeftRadius:18};
     const statusBorder=isRecording?{borderWidth:1,borderColor:colors.successText}:isNotArrived?{borderWidth:1,borderColor:colors.notArrived}:isPast?{borderWidth:1,borderColor:colors.danger}:{};
     const expanded=expandedEventId===item.id;
     const canEdit=isOwner&&(item.status??'scheduled')==='scheduled';
@@ -756,10 +767,10 @@ export default function ProjectHome() {
     const actionOptions=expanded&&isOwner?buildScheduleActions(item):[];
     const customerCancelAction=actionOptions.find(option=>option.label==='Khách hủy');
     const deleteAction=actionOptions.find(option=>option.label==='Xóa lịch hẹn');
-    const showCompletionButton=!selectionMode&&isOwner&&!editMode&&((item.status??'scheduled')==='scheduled'||item.status==='recording');
+    const showCompletionButton=!multiDay&&!selectionMode&&isOwner&&!editMode&&((item.status??'scheduled')==='scheduled'||item.status==='recording');
     const scheduleShadowStyle=Platform.OS==='web'?{boxShadow:'0 4px 14px rgba(71,85,105,0.12)'}:{shadowColor:'#475569',shadowOffset:{width:0,height:3},shadowOpacity:.1,shadowRadius:9,elevation:3};
-    const outerStyle={position:'relative' as const,width:editMode?'100%' as const:undefined,maxWidth:editMode&&Platform.OS==='web'?'100%' as const:undefined,borderRadius:18,overflow:'visible' as const,marginBottom:isCancelled?4:8,...scheduleShadowStyle};
-    const cardFrameStyle={borderRadius:18,overflow:'hidden' as const,...statusBorder,...stripeStyle,...(selected?{borderWidth:2,borderColor:colors.brand,borderLeftWidth:5,borderLeftColor:colors.brand}:{})};
+    const outerStyle={position:'relative' as const,width:editMode?'100%' as const:undefined,maxWidth:multiDay||editMode&&Platform.OS==='web'?'100%' as const:undefined,borderRadius:18,overflow:'visible' as const,marginBottom:isCancelled?4:8,...scheduleShadowStyle};
+    const cardFrameStyle={borderRadius:18,overflow:'hidden' as const,...(multiDay&&!editMode?{}:statusBorder),...stripeStyle,...(selected&&(!multiDay||editMode)?{borderWidth:2,borderColor:colors.brand,borderLeftWidth:5,borderLeftColor:colors.brand}:{})};
     const cardStatusContent=<View style={{alignItems:'flex-end',gap:4,flexShrink:0,paddingTop:2,paddingRight:2}}>
       {isPast&&!isCancelled&&!isRecording&&!isNotArrived&&<OverdueLabel opacity={scheduleBlinkOpacity}/>}
       {wasEdited&&!editMode&&<Text style={{fontSize:11,lineHeight:15,fontWeight:'800',color:colors.dangerText,flexShrink:0}}>Đã sửa</Text>}
@@ -767,7 +778,7 @@ export default function ProjectHome() {
     </View>;
     return <View style={outerStyle}>
       <View style={cardFrameStyle}>
-        <Card style={isFaded?{padding:6,paddingRight:showCompletionButton?50:6,marginBottom:0,borderRadius:18}:{padding:8,paddingRight:showCompletionButton?52:8,marginBottom:0,borderRadius:18}}>
+        <Card style={isFaded?{padding:6,paddingRight:showCompletionButton?50:6,marginBottom:0,borderRadius:18}:{padding:multiDay&&!editMode?0:8,paddingRight:showCompletionButton?52:multiDay&&!editMode?0:8,marginBottom:0,borderRadius:18}}>
           <View style={{flexDirection:'row',alignItems:'center',gap:8}}><View style={{flex:1,minWidth:0}}>
           <ScheduleCardPressSurface selectionMode={selectionMode} selected={selected} onPress={editMode?undefined:()=>{
             if(longPressHandledRef.current){longPressHandledRef.current=false;return;}
@@ -777,7 +788,7 @@ export default function ProjectHome() {
             {editMode
               ? <InlineEventEditForm key={item.id} projectId={projectId} event={item} titleColor={isBlinking?'#DC2626':dateColor} statusContent={cardStatusContent} onCancel={closeEditor} onUpdated={closeEditor} customerCancelAction={customerCancelAction} deleteAction={deleteAction?{...deleteAction,disabled:deleteAction.disabled||deletingBusy}:undefined}/>
               : <>
-                <View style={{flexDirection:'row',alignItems:'flex-start',gap:8}}>
+                {multiDay?<><EventJourney title={item.title} startsAt={startsAt} endsAt={item.endsAt!.toDate()} status={item.status} now={now} displayDay={dayNumber} compact/>{!!item.phoneNumber&&<Text style={{color:colors.muted,fontSize:12,marginTop:5}}>{item.phoneNumber}</Text>}{cardStatusContent}</>:<View style={{flexDirection:'row',alignItems:'flex-start',gap:8}}>
                   <View style={{flex:1}}>
                     <View style={{flexDirection:'row',alignItems:'stretch',gap:8}}>
                       {canEdit&&!selectionMode
@@ -793,6 +804,8 @@ export default function ProjectHome() {
                     </View>}
                   </View>
                 </View>
+                }
+                {multiDay&&!!item.description?.trim()&&<Text style={{fontSize:13,color:colors.descriptionText,marginTop:6}}>{item.description}</Text>}
                 {isCommonSchedule&&isRecording&&!!item.recordingBy&&<View style={{alignItems:'center',marginTop:4}}><Text style={{color:colors.dangerText,fontSize:13,fontWeight:'800'}}>{item.recordingBy}</Text></View>}
                 {isCommonSchedule&&isCancelled&&!!item.cancellationNotes&&<Text style={{color:colors.dangerText,fontWeight:'700',marginBottom:6}}>Chú thích hủy: {item.cancellationNotes}</Text>}
               </>}
@@ -804,7 +817,7 @@ export default function ProjectHome() {
       </View>
       {showCompletionButton&&<Pressable accessibilityRole="button" accessibilityLabel="Thu xong" disabled={deletingBusy} onPress={()=>actionModalsRef.current?.openCompletion(item)} style={({pressed})=>[{position:'absolute',top:0,right:0,bottom:0,width:44,alignItems:'center',justifyContent:'center',borderTopRightRadius:18,borderBottomRightRadius:18,backgroundColor:colors.successButton,opacity:deletingBusy?0.45:1},pressed&&!deletingBusy&&{opacity:0.75}]}><Ionicons name="checkmark-done-outline" size={18} color="#FFFFFF"/></Pressable>}
       {selected&&<View style={[{pointerEvents:'none'},{position:'absolute',top:8,right:8,borderRadius:12,backgroundColor:colors.card}]}><Ionicons name="checkmark-circle" size={24} color={colors.brand}/></View>}
-      {!isDark&&!isOverdueEvent(item,now)&&<View style={[{pointerEvents:'none'},{position:'absolute',top:0,left:0,right:0,bottom:0,borderWidth:StyleSheet.hairlineWidth,borderColor:'#000000',borderRadius:18}]}/>}
+      {(!multiDay||editMode)&&!isDark&&!isOverdueEvent(item,now)&&<View style={[{pointerEvents:'none'},{position:'absolute',top:0,left:0,right:0,bottom:0,borderWidth:StyleSheet.hairlineWidth,borderColor:'#000000',borderRadius:18}]}/>}
     </View>;
   },[blurTarget,buildScheduleActions,colors,deletingBusy,expandedEventId,isCommonSchedule,isOwner,isDark,now,projectId,scheduleBlinkOpacity,setCreateFormDay,setExpandedEventId,toggleEventSelection]);
   const resetPage=useCallback(()=>{
@@ -819,8 +832,8 @@ export default function ProjectHome() {
   },[scrollToTop]);
   const {refreshControl,webPullHandlers,refreshing,pullDistance}=usePullToRefresh(resetPage,listAtTop);
   const selectionMode=selectedEvents.length>0;
-  const renderScheduleItem=useCallback(({item}:{item:ScheduleListItem})=>{
-    if(Array.isArray(item))return <View style={{width:'100%',minWidth:0,flexDirection:'row',flexWrap:'wrap',gap:8}}>{item.map(event=><View key={event.id} style={{width:WEB_EVENT_CARD_WIDTH,maxWidth:'100%',flexGrow:0,flexShrink:1}}><MemoScheduleEvent item={event} renderEventItem={renderEventItem} selectionMode={selectionMode} selected={selectedEventIds.has(event.id)}/></View>)}</View>;
+  const renderScheduleItem=useCallback(({item,section}:{item:ScheduleListItem;section:{data:readonly ScheduleListItem[];dayNumber?:number}})=>{
+    if(Array.isArray(item))return <View style={{width:'100%',minWidth:0,flexDirection:'row',flexWrap:'wrap',gap:8}}>{item.map(event=><View key={event.id} style={{width:WEB_EVENT_CARD_WIDTH,maxWidth:'100%',flexGrow:0,flexShrink:1}}><MemoScheduleEvent item={event} renderEventItem={renderEventItem} selectionMode={selectionMode} selected={selectedEventIds.has(event.id)} dayNumber={section.dayNumber}/></View>)}</View>;
     if(isScheduleControl(item)){
       if(item.kind==='form')return <InlineEventCreateForm key={`form-${item.dayNumber}`} projectId={projectId} dayNumber={item.dayNumber} onCancel={()=>setCreateFormDay(null)} onCreated={()=>{
         setCreateFormDay(null);
@@ -833,8 +846,8 @@ export default function ProjectHome() {
       }}/>;
       return <View style={{height:6}}/>;
     }
-    if(isWeb&&item.id===expandedEventId)return <View style={{width:Math.min(440,Math.max(300,windowWidth-48)),maxWidth:'100%'}}><MemoScheduleEvent item={item} renderEventItem={renderEventItem} selectionMode={selectionMode} selected={selectedEventIds.has(item.id)}/></View>;
-    return <MemoScheduleEvent item={item} renderEventItem={renderEventItem} selectionMode={selectionMode} selected={selectedEventIds.has(item.id)}/>;
+    if(isWeb&&item.id===expandedEventId)return <View style={{width:Math.min(440,Math.max(300,windowWidth-48)),maxWidth:'100%'}}><MemoScheduleEvent item={item} renderEventItem={renderEventItem} selectionMode={selectionMode} selected={selectedEventIds.has(item.id)} dayNumber={section.dayNumber}/></View>;
+    return <MemoScheduleEvent item={item} renderEventItem={renderEventItem} selectionMode={selectionMode} selected={selectedEventIds.has(item.id)} dayNumber={section.dayNumber}/>;
   },[createSuccessTimerRef,expandedEventId,isWeb,projectId,renderEventItem,selectedEventIds,selectionMode,setCreateFormDay,setCreateSuccessDay,windowWidth]);
 
   return <View style={s.page}>
@@ -847,9 +860,11 @@ export default function ProjectHome() {
       </View>
     </View>}
     <View style={{flex:1,minHeight:0}} {...webPullHandlers}>
-      {filterMode==='month'&&pinnedScheduleEvents.slice(0,5).map(event=><View key={event.id}><MemoScheduleEvent item={event} renderEventItem={renderEventItem} selectionMode={selectionMode} selected={selectedEventIds.has(event.id)}/></View>)}
+      {filterMode==='month'&&pinnedScheduleEvents.length>0&&<Text style={{fontSize:12,fontWeight:'800',color:colors.brand,marginBottom:6}}>Ưu tiên</Text>}
+      {filterMode==='month'&&pinnedScheduleEvents.slice(0,2).map(event=><View key={event.id}><MemoScheduleEvent item={event} renderEventItem={renderEventItem} selectionMode={selectionMode} selected={selectedEventIds.has(event.id)}/></View>)}
+      {filterMode==='month'&&pinnedScheduleEvents.length>2&&<Pressable accessibilityRole="button" onPress={()=>setFilterMode('all')} style={{paddingVertical:8}}><Text style={{color:colors.brand,fontSize:12,fontWeight:'700'}}>Xem tất cả {pinnedScheduleEvents.length} lịch ưu tiên</Text></Pressable>}
       {Platform.OS==='web'&&(refreshing||pullDistance>0)&&<View  style={[{pointerEvents: "none"}, {position:'absolute',top:0,left:0,right:0,alignItems:'center',paddingVertical:8,zIndex:10}]}>{refreshing?<ActivityIndicator color={colors.brand}/>:<Text style={{color:colors.muted,fontSize:12}}>{pullDistance>60?'Thả để tải lại':'Kéo xuống để tải lại'}</Text>}</View>}
-      {filterMode==='month'?<View style={{flex:1,paddingBottom:getTabBarContentBottomPadding(tabBarHeight,isDesktopWeb)}}><MonthGrid month={monthPickerDate} selectedDay={filterPickerDate} stats={monthStats} onChangeMonth={setMonthPickerDate} onSelectDay={nextDate=>{setFilterPickerDate(nextDate);setFilterMode('day');}} onViewMonth={()=>setFilterMode('month-events')}/></View>:<SectionList<ScheduleListItem>
+      {filterMode==='month'?<View style={{flex:1,paddingBottom:getTabBarContentBottomPadding(tabBarHeight,isDesktopWeb)}}><MonthGrid month={monthPickerDate} selectedDay={filterPickerDate} stats={monthStats} rangeEvents={scopeEvents.filter(isMultiDayEvent)} onChangeMonth={setMonthPickerDate} onSelectDay={nextDate=>{setFilterPickerDate(nextDate);setFilterMode('day');}} onViewMonth={()=>setFilterMode('month-events')}/></View>:<SectionList<ScheduleListItem>
       style={{flex:1}}
       ref={listRef as React.RefObject<SectionList<ScheduleListItem>>}
       showsVerticalScrollIndicator={false}
@@ -897,7 +912,7 @@ export default function ProjectHome() {
       }}
       renderItem={renderScheduleItem}
     />}</View>
-    <ConfirmDialog visible={!!deletingEvent||!!bulkDeleteIds} title={bulkDeleteIds?'Xóa nhiều lịch hẹn?':'Xóa lịch hẹn?'} message={bulkDeleteIds?`Xóa ${bulkDeleteIds.length} lịch hẹn đã chọn và các bình luận? Không thể hoàn tác.`:`Xóa “${deletingEvent?.title??'lịch hẹn này'}” và các bình luận? Không thể hoàn tác.`} actions={[{title:deletingBusy?'Đang xóa…':bulkDeleteIds?`Xóa ${bulkDeleteIds.length} lịch hẹn`:'Xóa lịch hẹn',danger:true,disabled:deletingBusy,onPress:()=>void(bulkDeleteIds?confirmDeleteSelectedEvents():confirmDeleteEvent())}]} onCancel={()=>{if(deletingBusy)return;setDeletingEvent(null);setBulkDeleteIds(null);}} cancelDisabled={deletingBusy}/>
+    <ConfirmDialog visible={!!deletingEvent||!!bulkDeleteIds} title={bulkDeleteIds?'Xóa nhiều lịch hẹn?':'Xóa lịch hẹn?'} message={bulkDeleteIds?`Xóa ${bulkDeleteIds.length} lịch hẹn đã chọn và các bình luận? Không thể hoàn tác.`:`Xóa “${deletingEvent?.title??'lịch hẹn này'}”${deletingEvent&&isMultiDayEvent(deletingEvent)?' trên tất cả các ngày':''} và các bình luận? Không thể hoàn tác.`} actions={[{title:deletingBusy?'Đang xóa…':bulkDeleteIds?`Xóa ${bulkDeleteIds.length} lịch hẹn`:'Xóa lịch hẹn',danger:true,disabled:deletingBusy,onPress:()=>void(bulkDeleteIds?confirmDeleteSelectedEvents():confirmDeleteEvent())}]} onCancel={()=>{if(deletingBusy)return;setDeletingEvent(null);setBulkDeleteIds(null);}} cancelDisabled={deletingBusy}/>
     <EventActionModals ref={actionModalsRef} projectId={projectId}/>
     {isCommonSchedule?<ScheduleScrollToTopButton ref={scheduleTopButtonRef} onPress={scrollScheduleToTop}/>:<ScrollToTopButton visible={showTop} onPress={scrollToTop}/>} 
   </View>;

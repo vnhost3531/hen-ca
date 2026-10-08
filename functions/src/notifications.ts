@@ -1,3 +1,4 @@
+import {formatEventWhen} from './eventDates.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {getMessaging} from 'firebase-admin/messaging';
 import {onDocumentCreated, onDocumentUpdated} from 'firebase-functions/v2/firestore';
@@ -16,7 +17,7 @@ function formatQuickTakeNotification(value: Record<string, unknown>) {
     : '';
   const title = String(value.title ?? 'Lịch hẹn');
   const note = typeof value.completionNotes === 'string' ? value.completionNotes.trim() : '';
-  const parts = [`Lấy nhanh ${String(value.quickTakeSongCount)} bài`, time, title];
+  const parts = [`Lấy nhanh ${String(value.quickTakeSongCount)} bài`, value.allDay ? formatEventWhen(value) : time, title];
   if (note) parts.push(note);
   return parts.filter(Boolean).join(' - ');
 }
@@ -45,14 +46,7 @@ export const notifyEventCreated = onDocumentCreated(
       eventId: event.params.eventId,
     };
     const title = '🔔 Lịch hẹn mới';
-    const startsAt = value.startsAt?.toDate?.();
-    const date = startsAt
-      ? new Intl.DateTimeFormat('en-GB', {timeZone: VIETNAM_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric'}).format(startsAt)
-      : '';
-    const time = startsAt
-      ? new Intl.DateTimeFormat('en-GB', {timeZone: VIETNAM_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false}).format(startsAt)
-      : '';
-    const body = `Khách hàng: ${time}${date ? ` - ${date}` : ''} - ${String(value.title ?? 'Lịch hẹn')}`;
+    const body = `Khách hàng: ${formatEventWhen(value)} - ${String(value.title ?? 'Lịch hẹn')}`;
     console.info('event-created push fan-out', {
       projectId: event.params.projectId,
       eventId: event.params.eventId,
@@ -97,7 +91,7 @@ export const notifyEventUpdated = onDocumentUpdated(
     const startsAt = after?.startsAt?.toDate?.();
     const previousEditCount = Array.isArray(before?.scheduleEditHistory) ? before.scheduleEditHistory.length : 0;
     const currentEditCount = Array.isArray(after?.scheduleEditHistory) ? after.scheduleEditHistory.length : 0;
-    const scheduleDetailsChanged = previousStartsAt !== currentStartsAt
+    const scheduleDetailsChanged = before.allDay !== after.allDay || before.endsAt?.toMillis?.() !== after.endsAt?.toMillis?.() || previousStartsAt !== currentStartsAt
       || before?.title !== after?.title
       || (before?.phoneNumber ?? '') !== (after?.phoneNumber ?? '');
     const quickTakeCount = after.quickTakeSongCount;
@@ -124,11 +118,9 @@ export const notifyEventUpdated = onDocumentUpdated(
       notifications.push({title: '⚡ Lịch hẹn có lấy nhanh', body: formatQuickTakeNotification(after)});
     }
     if (scheduleUpdate) {
-      const date = new Intl.DateTimeFormat('en-GB', {timeZone: VIETNAM_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric'}).format(startsAt);
-      const time = new Intl.DateTimeFormat('en-GB', {timeZone: VIETNAM_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false}).format(startsAt);
       notifications.push({
         title: '🗓️ Lịch hẹn đã sửa',
-        body: `Lịch hẹn đã được sửa: ${time} - ${date} - ${String(after.title ?? 'Lịch hẹn')}`,
+        body: `Lịch hẹn đã được sửa: ${formatEventWhen(after)} - ${String(after.title ?? 'Lịch hẹn')}`,
       });
     }
 
@@ -156,20 +148,6 @@ export const notifyEventUpdated = onDocumentUpdated(
   },
 );
 
-function formatTelegramEvent(title: unknown, startsAtValue: unknown) {
-  const timestamp = startsAtValue as {toDate?: () => Date} | undefined;
-  const startsAt = timestamp?.toDate?.();
-  const eventTitle = String(title ?? 'Lịch hẹn');
-  if (!(startsAt instanceof Date) || !Number.isFinite(startsAt.getTime())) return eventTitle;
-  const date = new Intl.DateTimeFormat('en-GB', {
-    timeZone: VIETNAM_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric',
-  }).format(startsAt);
-  const time = new Intl.DateTimeFormat('en-GB', {
-    timeZone: VIETNAM_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(startsAt);
-  return `${time} - ${date} - ${eventTitle}`;
-}
-
 export const notifyEventCreatedTelegram = onDocumentCreated(
   {
     document: 'projects/{projectId}/events/{eventId}',
@@ -179,7 +157,7 @@ export const notifyEventCreatedTelegram = onDocumentCreated(
   async event => {
     const value = event.data?.data();
     if (!value) return;
-    await sendTelegramNotification('🔔 Lịch hẹn mới', `Khách hàng: ${formatTelegramEvent(value.title, value.startsAt)}`);
+    await sendTelegramNotification('🔔 Lịch hẹn mới', `Khách hàng: ${formatEventWhen(value)} - ${String(value.title ?? 'Lịch hẹn')}`);
   },
 );
 
@@ -195,7 +173,7 @@ export const notifyEventStatusChangedTelegram = onDocumentUpdated(
     if (!before || !after) return;
     const previousStatus = before.status ?? 'scheduled';
     const currentStatus = after.status ?? 'scheduled';
-    const details = formatTelegramEvent(after.title, after.startsAt);
+    const details = `${formatEventWhen(after)} - ${String(after.title ?? 'Lịch hẹn')}`;
     const quickTakeCount = after.quickTakeSongCount;
     const quickTakeAdded = before.quickTakeSongCount == null
       && typeof quickTakeCount === 'number'
@@ -203,7 +181,7 @@ export const notifyEventStatusChangedTelegram = onDocumentUpdated(
       && quickTakeCount > 0;
     const previousEditCount = Array.isArray(before.scheduleEditHistory) ? before.scheduleEditHistory.length : 0;
     const currentEditCount = Array.isArray(after.scheduleEditHistory) ? after.scheduleEditHistory.length : 0;
-    const scheduleDetailsChanged = before.startsAt?.toMillis?.() !== after.startsAt?.toMillis?.()
+    const scheduleDetailsChanged = before.allDay !== after.allDay || before.endsAt?.toMillis?.() !== after.endsAt?.toMillis?.() || before.startsAt?.toMillis?.() !== after.startsAt?.toMillis?.()
       || before.title !== after.title
       || (before.phoneNumber ?? '') !== (after.phoneNumber ?? '');
     if (quickTakeAdded) {
