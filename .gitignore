@@ -28,6 +28,7 @@ app/custom/custom_sound_original.wav
 .idea/
 _ui-backups/
 _backup_messages_*.jsonl
+/backups/
 _build-release*.log
 _wipe-messages.log
 *.log

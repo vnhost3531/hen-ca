@@ -231,6 +231,6 @@ export const notifyEventDeletedTelegram = onDocumentCreated(
     const deletedEvents = job?.events as Array<{title?: unknown}> | undefined;
     if (!job?.notify || !deletedEvents?.length) return;
     const title = String(deletedEvents[0].title ?? 'Lịch hẹn');
-    await sendTelegramNotification('Lịch hẹn đã bị xóa', `${title} đã bị hủy.`);
+    await sendTelegramNotification('Lịch hẹn đã bị xóa', job.deletedByName==='Sơn'?`Sơn đã xóa lịch: ${title}`:`${title} đã bị hủy.`);
   },
 );

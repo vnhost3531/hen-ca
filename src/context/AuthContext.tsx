@@ -2,7 +2,6 @@ import React, {createContext, useCallback, useContext, useEffect, useState} from
 import {onAuthStateChanged, User} from 'firebase/auth';
 import {auth, authPersistenceReady} from '@/lib/firebase';
 import {saveDisplayName, signInAccount, signInWithoutPassword, signOutAccount} from '@/services/auth';
-import {markPresenceOffline, startPresence} from '@/services/presence';
 
 type AuthValue = {
   user: User | null;
@@ -54,9 +53,6 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     };
   }, []);
 
-  const userId = user?.uid;
-  useEffect(() => userId ? startPresence(userId, displayName || 'Người dùng') : undefined, [userId, displayName]);
-
   const saveName = useCallback(async (name: string) => {
     const current = await saveDisplayName(name);
     setUser(current);
@@ -76,9 +72,8 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   }, []);
 
   const signOut = useCallback(async () => {
-    if (user) await markPresenceOffline(user.uid).catch(() => {});
     await signOutAccount();
-  }, [user]);
+  }, []);
 
   return <C.Provider value={{user, displayName, loading, persistenceError, saveName, selectAccount, signIn, signOut}}>{children}</C.Provider>;
 }

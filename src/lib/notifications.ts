@@ -27,23 +27,13 @@ const WEB = Platform.OS === 'web';
 
 const ALARM_CHANNEL_ID = 'hen-ca-alarm-v4';
 const ALARM_SOUND = 'custom_sound.wav';
-const CHAT_SOUND = 'chat_sound.wav';
 export const DELETION_CHANNEL_ID = 'hen-ca-deletion-v4';
-const DIRECT_MESSAGE_CHANNEL_ID = 'hen-ca-direct-message-v6';
 const PUSH_TOKEN_REFRESH_MS=12*60*60*1000;
 const PUSH_TOKEN_RETRY_MS=60*1000;
 const RECONCILE_COOLDOWN_MS=60*1000;
 let nativePushTokenSync:{uid:string;at:number;succeeded:boolean;task?:Promise<boolean>}|undefined;
 let reminderReconcileAt=0;
 let reminderReconcileTask:Promise<void>|undefined;
-
-async function ensureDirectMessageChannel() {
-  if (WEB || Platform.OS !== 'android') return;
-  await Notifications.setNotificationChannelAsync(DIRECT_MESSAGE_CHANNEL_ID, {
-    name: 'Tin nhắn riêng', importance: Notifications.AndroidImportance.HIGH,
-    sound: CHAT_SOUND, vibrationPattern: [0, 250],
-  });
-}
 
 export async function cancelAllEventRemindersLocally() {
   if (WEB) return;
@@ -139,17 +129,6 @@ export function listenForPendingChatMessageOpen(onOpen: (open: () => void) => vo
 
 function openChatMessage(notification: ExpoNotifications.Notification) {
   const data = notification.request.content.data;
-  if (data?.type === 'project-message' && typeof data.projectId === 'string') {
-    const projectId = data.projectId;
-    import('expo-router').then(({router}) => {
-      if (projectId === '_common') {
-        queueChatMessageOpen(() => router.push('/(app)/chat/group'));
-        return;
-      }
-      queueChatMessageOpen(() => router.push({pathname: '/(app)/projects/[projectId]/chat', params: {projectId}}));
-    }).catch(error => console.info('Unable to open group chat notification.', error));
-    return;
-  }
   if (data?.type === 'event-comment' && typeof data.projectId === 'string' && typeof data.eventId === 'string') {
     const {projectId, eventId} = data;
     import('expo-router').then(({router}) => queueChatMessageOpen(() => router.push({
@@ -158,12 +137,6 @@ function openChatMessage(notification: ExpoNotifications.Notification) {
     }))).catch(error => console.info('Unable to open event comment notification.', error));
     return;
   }
-  if (data?.type !== 'direct-message' || typeof data.senderId !== 'string') return;
-  const senderName = typeof data.senderName === 'string' ? data.senderName : 'Người dùng';
-  import('expo-router').then(({router}) => queueChatMessageOpen(() => router.push({
-    pathname: '/(app)/chat/direct/[uid]',
-    params: {uid: String(data.senderId), name: senderName},
-  }))).catch(error => console.info('Unable to open direct message notification.', error));
 }
 
 export function listenForChatMessageOpens() {
@@ -243,7 +216,6 @@ export function registerPushToken(uid: string) {
 
 async function registerNativePushToken(uid:string):Promise<boolean>{
   await ensureDeletionChannel();
-  await ensureDirectMessageChannel();
   if (!Device.isDevice) return false;
 
   const permission = await Notifications.getPermissionsAsync();

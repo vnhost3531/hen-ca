@@ -76,6 +76,11 @@ function SettingsScreen(){
           <Button title={savingName?'Đang lưu…':'Đổi tên'} secondary disabled={savingName||!newName.trim()||newName.trim()===displayName} onPress={()=>void rename()} style={actionButtonStyle} labelStyle={actionLabelStyle}/>
         </Card>
         <Card style={settingsCardStyle}>
+          <Text style={sectionTitleStyle}>Trợ lý AI</Text>
+          <Text style={descriptionStyle}>Chat tiếng Việt để tạo/sửa/hủy lịch, xem lương, gửi thông báo.</Text>
+          <Button title="Mở trợ lý AI" secondary onPress={()=>router.push('/(app)/assistant')} style={actionButtonStyle} labelStyle={actionLabelStyle}/>
+        </Card>
+        <Card style={settingsCardStyle}>
           <Text style={sectionTitleStyle}>Lưu trữ</Text>
           <Text style={descriptionStyle}>Xem và khôi phục lịch đã xóa.</Text>
           <Button title="Rác lưu trữ" secondary onPress={()=>router.push('/(app)/trash')} style={actionButtonStyle} labelStyle={actionLabelStyle}/>

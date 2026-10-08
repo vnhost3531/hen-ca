@@ -19,9 +19,10 @@ import {DesktopCompactProvider} from '@/components/ui';
 import {SmartHideOnScrollProvider,useSmartHideOnScroll} from '@/context/SmartHideOnScrollContext';
 import {isChatPanelRoute} from '@/lib/chatRoutes';
 import {AppBlurTargetRefsContext,type AppBlurTargetRoute} from '@/components/AppBlurTargetScreen';
+import {AiFloatingButton} from '@/components/AiFloatingButton';
 
-const TAB_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {schedule:'calendar-outline',chat:'chatbubbles-outline',payroll:'wallet-outline',settings:'settings-outline'};
-const TAB_ORDER=['schedule','chat','payroll','settings'];
+const TAB_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {schedule:'calendar-outline',payroll:'wallet-outline','audio-detector':'musical-notes-outline',settings:'settings-outline'};
+const TAB_ORDER=Platform.OS==='web'?['schedule','payroll','audio-detector','settings']:['schedule','payroll','settings'];
 const TAB_BAR_HEIGHT=88;
 const TAB_ICON_SIZE=23;
 const TAB_HIT_TARGET_SIZE=48;
@@ -97,7 +98,7 @@ function MagicNavigationBar({state,descriptors,navigation}:BottomTabBarProps){
   const onHeightChange=useContext(BottomTabBarHeightCallbackContext);
   const blurTargets=useContext(AppBlurTargetRefsContext);
   const pathname=usePathname();
-  const chatPanelHidden=isChatPanelRoute(pathname);
+  const chatPanelHidden=isChatPanelRoute(pathname)||pathname==='/assistant';
   const [webKeyboardInset,setWebKeyboardInset]=useState(0);
   const [skipWebIndicatorTransition,setSkipWebIndicatorTransition]=useState(Platform.OS==='web');
   const [trackWidth,setTrackWidth]=useState(0);
@@ -170,8 +171,8 @@ function MagicNavigationBar({state,descriptors,navigation}:BottomTabBarProps){
   const focusedRoute=state.routes[state.index];
   const focusedTabRoute=routes.find(route=>route.key===focusedRoute?.key);
   const currentPath=pathname.replace(/\/\([^/]+\)/g,'').replace(/\/+$/,'')||'/';
-  const pathnameRouteName=currentPath==='/chat'||currentPath.startsWith('/chat/')?'chat'
-    :currentPath==='/payroll'||currentPath.startsWith('/payroll/')?'payroll'
+  const pathnameRouteName=currentPath==='/payroll'||currentPath.startsWith('/payroll/')?'payroll'
+    :currentPath==='/audio-detector'?'audio-detector'
     :currentPath==='/settings'||currentPath.startsWith('/settings/')||currentPath==='/trash'?'settings'
     :currentPath==='/schedule'||currentPath.startsWith('/schedule/')?'schedule'
     :undefined;
@@ -217,7 +218,6 @@ function MagicNavigationBar({state,descriptors,navigation}:BottomTabBarProps){
   const activeRoute=routes[activeIndex];
   const blurTargetRouteName=pathname==='/trash'?'trash'
     :pathname==='/settings'?'settings'
-    :pathname==='/chat'||pathname.startsWith('/chat/')?'chat'
     :activeRouteName;
   const blurTarget=blurTargets?.[blurTargetRouteName as AppBlurTargetRoute];
   const activeOptions=activeRoute?descriptors[activeRoute.key].options:undefined;
@@ -276,16 +276,16 @@ function AppLayoutChrome({fullScreenChat,desktopCompactEnabled,isDark,insetsTop,
   const {reveal,beginTouch,endTouch}=useSmartHideOnScroll();
   const {width}=useWindowDimensions();
   const desktopWeb=Platform.OS==='web'&&width>=1024&&!fullScreenChat;
-  const desktopDirectChat=Platform.OS==='web'&&width>=1024&&pathname.startsWith('/chat/direct/');
+  const desktopDirectChat=false;
   const desktopSceneScale=1.4;
   const desktopSceneSize=`${100/desktopSceneScale}%`;
   const desktopSceneLeft=`${(100-100/desktopSceneScale)/2}%`;
-  const desktopSceneStyle=desktopWeb||desktopDirectChat?({width:desktopSceneSize,height:desktopSceneSize,left:desktopSceneLeft,right:'auto',top:0,bottom:'auto',transform:[{scale:desktopSceneScale}],transformOrigin:'center top'} as unknown as ViewStyle):undefined;
+  const desktopSceneStyle=(desktopWeb||desktopDirectChat)&&pathname!=='/assistant'?({width:desktopSceneSize,height:desktopSceneSize,left:desktopSceneLeft,right:'auto',top:0,bottom:'auto',transform:[{scale:desktopSceneScale}],transformOrigin:'center top'} as unknown as ViewStyle):undefined;
   const blurTargetRefs=useMemo(()=>({
     schedule:createRef<View>(),
     projects:createRef<View>(),
-    chat:createRef<View>(),
     payroll:createRef<View>(),
+    'audio-detector':createRef<View>(),
     settings:createRef<View>(),
     trash:createRef<View>(),
   }),[]);
@@ -300,10 +300,11 @@ function AppLayoutChrome({fullScreenChat,desktopCompactEnabled,isDark,insetsTop,
   }}>
     <Tabs.Screen name="schedule" options={{title:'Lịch hẹn'}}/>
     <Tabs.Screen name="projects" options={{href:null}}/>
-    <Tabs.Screen name="chat" options={{title:'Trò chuyện'}}/>
     <Tabs.Screen name="payroll" options={{title:'Bảng lương'}}/>
+    <Tabs.Screen name="audio-detector" options={{title:'Pitch / Key',href:Platform.OS==='web'?undefined:null,freezeOnBlur:false}}/>
     <Tabs.Screen name="settings" options={{title:'Cài đặt'}}/>
     <Tabs.Screen name="trash" options={{href:null}}/>
+    <Tabs.Screen name="assistant" options={{href:null, freezeOnBlur:false}}/>
   </Tabs></AppPageShell></DesktopCompactProvider>;
   useLayoutEffect(()=>reveal(true),[pathname,reveal]);
 
@@ -316,6 +317,7 @@ function AppLayoutChrome({fullScreenChat,desktopCompactEnabled,isDark,insetsTop,
       {!fullScreenChat&&<View style={{width:'100%',maxWidth:APP_DESKTOP_CONTENT_MAX_WIDTH,alignSelf:'center'}}><AppHeaderBar/></View>}
     </Animated.View>
     <AppBlurTargetRefsContext.Provider value={blurTargetRefs}>{tabsContent}</AppBlurTargetRefsContext.Provider>
+    <AiFloatingButton/>
     </AppHeaderToolbarProvider>
   </View>;
 }
@@ -326,7 +328,7 @@ export default function AppLayout() {
   const insets=useSafeAreaInsets();
   const pathname=usePathname();
   const rootNavigationState=useRootNavigationState();
-  const fullScreenChat=pathname!=='/chat'&&(pathname.startsWith('/chat/')||pathname.endsWith('/chat')||pathname.includes('/direct/'));
+  const fullScreenChat=false;
   const preserveCalendarLayout=pathname==='/payroll'||pathname==='/schedule'||pathname.startsWith('/schedule/')||/^\/projects\/[^/]+(?:\/events(?:\/[^/]+)?)?$/.test(pathname);
   const desktopCompactEnabled=!fullScreenChat&&!preserveCalendarLayout;
   const uid = user?.uid;

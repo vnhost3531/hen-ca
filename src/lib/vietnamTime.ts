@@ -73,6 +73,18 @@ export function formatVietnamDate(value: Date) {
   });
 }
 
+export function formatVietnamDayMonth(value: Date) {
+  const parts = vietnamParts(value);
+  return `${String(parts.day).padStart(2, '0')}/${String(parts.month).padStart(2, '0')}`;
+}
+
+export function formatVietnamWeekday(value: Date) {
+  return value.toLocaleDateString('vi-VN', {
+    timeZone: VIETNAM_TIME_ZONE,
+    weekday: 'long',
+  });
+}
+
 export function formatVietnamTime(value: Date) {
   return value.toLocaleTimeString('vi-VN', {
     timeZone: VIETNAM_TIME_ZONE,

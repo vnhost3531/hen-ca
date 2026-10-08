@@ -347,34 +347,6 @@ function buildIosChatNotificationPayload(payload: ChatPayload, aggregation: Chat
   };
 }
 
-export const notifyDirectMessage = onDocumentCreated(
-  {document: 'directChats/{chatId}/messages/{messageId}', region: PUSH_REGION, retry: true},
-  async event => {
-    const snapshot = event.data;
-    const message = snapshot?.data();
-    if (!snapshot || !message) return;
-    const recipientId = typeof message.recipientId === 'string' ? message.recipientId : '';
-    const senderId = typeof message.senderId === 'string' ? message.senderId : '';
-    if (!recipientId || recipientId === senderId) return;
-    await deliverMessagePush(snapshot.ref, event.time, {
-      title: typeof message.senderName === 'string' && message.senderName ? message.senderName : 'Tin nhắn mới',
-      body: preview(String(message.body ?? '')),
-      data: {type: 'direct-message', chatId: event.params.chatId, senderId, senderName: String(message.senderName ?? '')},
-    }, async () => {
-      const tokens = await getFirestore().collection('users').doc(recipientId).collection('pushTokens').get();
-      return tokens.docs.map(doc => ({token: String(doc.get('token') ?? ''), platform: String(doc.get('platform') ?? ''), ref: doc.ref}));
-    }, {
-      threadKey: `direct:${event.params.chatId}`,
-      message: {
-        id: snapshot.ref.id,
-        title: typeof message.senderName === 'string' && message.senderName ? message.senderName : 'Tin nhắn mới',
-        body: String(message.body ?? ''),
-        createdAt: message.createdAt instanceof Timestamp ? message.createdAt : Timestamp.fromDate(new Date(event.time)),
-      },
-    });
-  },
-);
-
 async function notifyProjectChatMessage(event: ChatCreatedEvent, type: 'project-message' | 'event-comment') {
   const snapshot = event.data;
   const message = snapshot?.data();
@@ -404,11 +376,6 @@ async function notifyProjectChatMessage(event: ChatCreatedEvent, type: 'project-
     },
   });
 }
-
-export const notifyProjectMessage = onDocumentCreated(
-  {document: 'projects/{projectId}/messages/{messageId}', region: PUSH_REGION, retry: true},
-  event => notifyProjectChatMessage(event, 'project-message'),
-);
 
 export const notifyEventComment = onDocumentCreated(
   {document: 'projects/{projectId}/events/{eventId}/comments/{messageId}', region: PUSH_REGION, retry: true},

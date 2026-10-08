@@ -132,16 +132,11 @@ export function showWebNotification(title: string, options: WebNotificationOptio
     data: options.data,
     sound: options.sound,
   };
+  if(options.data?.type==='direct-message'||options.data?.type==='project-message')return;
   const openChat = () => {
-    const data = options.data;
-    if (data?.type === 'direct-message' && typeof data.senderId === 'string') {
-      return `/chat/direct/${encodeURIComponent(data.senderId)}?name=${encodeURIComponent(String(data.senderName ?? ''))}`;
-    }
-    if (data?.type === 'project-message' && data.projectId === '_common') return '/chat/group';
-    if (data?.type === 'project-message' && typeof data.projectId === 'string') {
-      return `/projects/${encodeURIComponent(data.projectId)}/chat`;
-    }
-    return undefined;
+    const data=options.data;
+    return data?.type==='event-comment'&&typeof data.projectId==='string'&&typeof data.eventId==='string'
+      ? `/projects/${encodeURIComponent(data.projectId)}/events/${encodeURIComponent(data.eventId)}` : undefined;
   };
   const showFallback = () => {
     const notification = new Notification(title, {body: payload.body, icon: payload.icon, data: payload.data});
@@ -157,7 +152,7 @@ export function showWebNotification(title: string, options: WebNotificationOptio
     return;
   }
   const notificationData = options.data;
-  const isChatMessage = notificationData?.type === 'direct-message' || notificationData?.type === 'project-message';
+  const isChatMessage = notificationData?.type === 'event-comment';
   registerWebServiceWorker()
     .then(registration => {
       if (!registration) {
@@ -191,8 +186,7 @@ export async function listenForForegroundWebPush() {
     showWebNotification(payload.notification?.title ?? 'Hẹn Ca', {
       body: payload.notification?.body ?? '',
       data,
-      sound: data.type === 'direct-message' || data.type === 'project-message'
-        ? undefined : '/sounds/custom_sound.wav',
+      sound: '/sounds/custom_sound.wav',
     });
   });
 }

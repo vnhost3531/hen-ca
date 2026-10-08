@@ -1,12 +1,15 @@
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { onCall } from 'firebase-functions/v2/https';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
-import { deleteProjectEvents } from './eventDeletion.js';
+import {getMessaging} from 'firebase-admin/messaging';
+import { deleteArchivedEvent, deleteProjectEvents } from './eventDeletion.js';
 import { sendPush } from './expoPush.js';
 import { tokensForApp } from './appPushTokens.js';
 
 export const deleteEvents = onCall({region: 'asia-east2', timeoutSeconds: 540}, req =>
-  deleteProjectEvents(getFirestore(), req.auth?.uid, req.data ?? {}));
+  req.data?.archive===true
+    ? deleteArchivedEvent(getFirestore(),req.auth?.uid,req.data)
+    : deleteProjectEvents(getFirestore(), req.auth?.uid, req.data ?? {}));
 
 export const processEventDeletion = onDocumentCreated({
   document: 'eventDeletionJobs/{jobId}', region: 'asia-east2', retry: true, timeoutSeconds: 540,
@@ -22,9 +25,16 @@ export const processEventDeletion = onDocumentCreated({
   }
   if (job.notify) {
     const tokens = await tokensForApp(db);
-    await sendPush(tokens, 'Lịch hẹn đã bị xóa', `${job.events[0].title} đã bị hủy.`, {
-      kind: 'event-deleted', projectId: job.projectId, eventId: job.events[0].id,
-    }, {sound: 'custom_sound.wav', channelId: 'hen-ca-deletion-v4'});
+    const body=job.deletedByName==='Sơn'?`Sơn đã xóa lịch: ${job.events[0].title}`:`${job.events[0].title} đã bị hủy.`;
+    const data={kind:'event-deleted',projectId:String(job.projectId),eventId:String(job.events[0].id)};
+    await sendPush(tokens, 'Lịch hẹn đã bị xóa', body, data, {sound: 'custom_sound.wav', channelId: 'hen-ca-deletion-v4'});
+    const tokenDocs=await db.collectionGroup('pushTokens').where('platform','==','web').get();
+    const webTokens=[...new Set(tokenDocs.docs.map(item=>item.get('token')).filter((token):token is string=>typeof token==='string'&&!!token))];
+    for(let offset=0;offset<webTokens.length;offset+=500){
+      const result=await getMessaging().sendEachForMulticast({tokens:webTokens.slice(offset,offset+500),notification:{title:'Lịch hẹn đã bị xóa',body},data,webpush:{headers:{Urgency:'high',TTL:'120'},notification:{icon:'/icon-192.png',badge:'/icon-192.png'}}});
+      const failed=result.responses.find(item=>!item.success&&!['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(item.error?.code??''));
+      if(failed)throw new Error(`Deletion web push failed: ${failed.error?.code}`);
+    }
   }
   await snapshot.ref.update({processedAt: FieldValue.serverTimestamp()});
 });

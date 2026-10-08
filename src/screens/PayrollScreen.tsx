@@ -13,7 +13,7 @@ import {useTheme} from '@/context/ThemeContext';
 import {useAuth} from '@/context/AuthContext';
 import {db} from '@/lib/firebase';
 import {COMMON_EVENTS_PROJECT_ID, deleteEvent, editCompletedEvent, editCompletedQuickTakeSongCount, editCompletedRecorder, editCompletedSongCount, markCompletedQuickTakeDoneSongCount, subscribeCompletedEventsInRange} from '@/services/events';
-import {EMPTY_PAYROLL, EMPTY_RECORDER_PAYROLL, ERROR_PENALTY, PAID_RECORDERS, PayrollSettings, RECORDERS, RecorderPayroll, savePayrollSettings, subscribePayrollSettings} from '@/services/payroll';
+import {adjustPayrollAbsenceDays, EMPTY_PAYROLL, EMPTY_RECORDER_PAYROLL, ERROR_PENALTY, PAID_RECORDERS, PayrollSettings, RECORDERS, RecorderPayroll, savePayrollSettings, subscribePayrollSettings} from '@/services/payroll';
 import {EVENT_LABELS, ProjectEvent} from '@/lib/types';
 import {formatVietnamDate, formatVietnamDateTime, formatVietnamTime, instantToVietnamPickerDate, vietnamDayNumber, vietnamPickerDateToInstant} from '@/lib/vietnamTime';
 import {getTabBarContentBottomPadding, ScrollToTopButton, useScrollMemory} from '@/lib/useScrollMemory';
@@ -24,6 +24,7 @@ import {showAlert} from '@/lib/alerts';
 import {useAppBlurTarget} from '@/components/AppBlurTargetScreen';
 
 const Alert={alert:showAlert};
+const NO_EVENTS:ProjectEvent[]=[];
 
 function formatAmount(value:number|undefined) { return `${value??0}k`; }
 function vietnamMonthKey(value:Date) { return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit'}).format(value); }
@@ -34,8 +35,8 @@ function formatPayrollMonthTitle(value:Date) {
   return `Tháng ${parts.find(part=>part.type==='month')?.value}, ${parts.find(part=>part.type==='year')?.value}`;
 }
 function payrollTextShadow(enabled:boolean):TextStyle{
-  if(Platform.OS==='web')return enabled?({textShadow:'0 0 1px #000000'} as TextStyle):{};
-  return {textShadowColor:enabled?'#000000':'transparent',textShadowOffset:{width:0,height:0},textShadowRadius:enabled?1:0};
+  if(Platform.OS==='web')return enabled?({textShadow:'-0.25px -0.25px 0 #FFFFFF, 0 -0.25px 0 #FFFFFF, 0.25px -0.25px 0 #FFFFFF, -0.25px 0 0 #FFFFFF, 0.25px 0 0 #FFFFFF, -0.25px 0.25px 0 #FFFFFF, 0 0.25px 0 #FFFFFF, 0.25px 0.25px 0 #FFFFFF'} as TextStyle):{};
+  return {textShadowColor:enabled?'#FFFFFF':'transparent',textShadowOffset:{width:0,height:0},textShadowRadius:enabled?0.15:0};
 }
 function payrollTodayStyle(isToday:boolean,isDark:boolean):TextStyle{
   if(!isToday)return {};
@@ -51,7 +52,7 @@ function formatSectionDate(date:Date) {
   if(difference===2)return `Ngày kia - ${formatVietnamDate(date)}`;
   return formatVietnamDate(date);
 }
-const payrollFieldStyle:TextStyle={flex:1,height:34,paddingVertical:0,paddingHorizontal:6,fontSize:13,textAlign:'center',marginBottom:8};
+const payrollFieldStyle:TextStyle={width:'100%',alignSelf:'stretch',height:34,paddingVertical:0,paddingHorizontal:6,fontSize:13,textAlign:'center',marginBottom:8};
 const payrollFieldStyleNative:TextStyle={width:'100%',height:38,paddingVertical:0,paddingHorizontal:2,fontSize:12,fontWeight:'700',textAlign:'center',marginBottom:4};
 const payrollLabelStyle:TextStyle={fontSize:9,fontWeight:'700',marginBottom:1,color:'#EAF3FF'};
 const payrollLabelStyleNative:TextStyle={fontSize:8,fontWeight:'700',marginBottom:2,color:'#EAF3FF'};
@@ -60,8 +61,8 @@ type CompletedDayGroup={key:string;title:string;amount:string;events:ProjectEven
 type CompletedListItem={key:string;left:CompletedDayGroup;right?:CompletedDayGroup};
 type CompletedSection={data:CompletedListItem[]};
 type CompletedEventQueryState={key:string;events:ProjectEvent[];loaded:boolean};
-type PayrollInputs={commissionPercent:string;baseSalary:string;errors:string;advance:string};
-const EMPTY_PAYROLL_INPUTS:PayrollInputs={commissionPercent:'0',baseSalary:'0',errors:'0',advance:'0'};
+type PayrollInputs={commissionPercent:string;baseSalary:string;errors:string;advance:string;absenceDays:string};
+const EMPTY_PAYROLL_INPUTS:PayrollInputs={commissionPercent:'0',baseSalary:'0',errors:'0',advance:'0',absenceDays:'0'};
 const QUICK_TAKE_SONG_BONUS=15;
 function parsePayrollNumber(raw:string):number|undefined {
   const text=raw.trim().replace(',','.');
@@ -82,8 +83,8 @@ function editHistory(event:ProjectEvent):HistoryEntry[] {
 type PayrollCardPressSurfaceProps={children:React.ReactNode;onLongPress?:()=>void;style?:StyleProp<ViewStyle>};
 function PayrollCardPressSurface({children,onLongPress,style}:PayrollCardPressSurfaceProps){
   const {colors,isDark}=useTheme();
-  const progress=useRef(new Animated.Value(0)).current;
-  const opacity=useRef(new Animated.Value(0)).current;
+  const [progress]=useState(()=>new Animated.Value(0));
+  const [opacity]=useState(()=>new Animated.Value(0));
   const rippleTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const [size,setSize]=useState({width:0,height:0});
   useEffect(()=>()=>{if(rippleTimer.current)clearTimeout(rippleTimer.current);},[rippleTimer]);
@@ -156,7 +157,7 @@ export default function PayrollScreen({projectId=COMMON_EVENTS_PROJECT_ID}:{proj
   },[payrollMonth]);
   const payrollQueryKey=`${projectId}:${payrollMonth}`;
   const [completedEventState,setCompletedEventState]=useState<CompletedEventQueryState>({key:'',events:[],loaded:false});
-  const events=payrollMonthInRange&&completedEventState.key===payrollQueryKey?completedEventState.events:[];
+  const events=payrollMonthInRange&&completedEventState.key===payrollQueryKey?completedEventState.events:NO_EVENTS;
   const loaded=!payrollMonthInRange||(completedEventState.key===payrollQueryKey&&completedEventState.loaded);
   const [showMonthPicker,setShowMonthPicker]=useState(false);
   const [monthPickerYear,setMonthPickerYear]=useState(()=>pickerDate.getFullYear());
@@ -195,10 +196,14 @@ export default function PayrollScreen({projectId=COMMON_EVENTS_PROJECT_ID}:{proj
   const appliedMonthRef=useRef('');
   const [payrollStatus,setPayrollStatus]=useState<Record<string,{text:string;failed:boolean}>>({});
   const editingPayrollRef=useRef<string|undefined>(undefined);
+  const absenceCurrentValues=useRef<Record<string,number>>({});
+  const absenceSavedValues=useRef<Record<string,number>>({});
+  const absenceSavePending=useRef<Record<string,number>>({});
+  const absenceSaveQueue=useRef<Record<string,Promise<number>|undefined>>({});
   const payrollStatusTimers=useRef<Record<string,ReturnType<typeof setTimeout>|undefined>>({});
   const deletingRef=useRef(false);
   const editingRef=useRef(false);
-  const sheetTranslateY=useRef(new Animated.Value(0)).current;
+  const [sheetTranslateY]=useState(()=>new Animated.Value(0));
   const quickWorkRows=Math.ceil((actionSheetEvent?.quickTakeSongCount??0)/5);
   const actionSheetHeight=isDesktopWeb
     ?Math.min(windowHeight*0.76,560,getAdaptiveBottomSheetHeight(windowHeight,3+(quickWorkPickerOpen?2+quickWorkRows:0),0.78))
@@ -234,6 +239,14 @@ export default function PayrollScreen({projectId=COMMON_EVENTS_PROJECT_ID}:{proj
   useEffect(()=>{
     if(!payrollMonthInRange)return;
     return subscribePayrollSettings(projectId,payrollMonth,value=>{
+    for(const name of PAID_RECORDERS){
+      const key=`${projectId}:${payrollMonth}:${name}`;
+      const absenceDays=value.recorders[name]?.absenceDays??0;
+      if(!absenceSavePending.current[key]){
+        absenceCurrentValues.current[key]=absenceDays;
+        absenceSavedValues.current[key]=absenceDays;
+      }
+    }
     setPayroll(value);
     if(appliedMonthRef.current!==payrollMonth){
       appliedMonthRef.current=payrollMonth;
@@ -244,11 +257,12 @@ export default function PayrollScreen({projectId=COMMON_EVENTS_PROJECT_ID}:{proj
       const next={...current};
       let changed=false;
       for(const name of PAID_RECORDERS){
-        if(editingPayrollRef.current===name)continue;
+        const key=`${projectId}:${payrollMonth}:${name}`;
+        if(editingPayrollRef.current===name||absenceSavePending.current[key])continue;
         const entry=value.recorders[name]??EMPTY_RECORDER_PAYROLL;
-        const text={commissionPercent:String(entry.commissionPercent),baseSalary:String(entry.baseSalary),errors:String(entry.errors),advance:String(entry.advance)};
+        const text={commissionPercent:String(entry.commissionPercent),baseSalary:String(entry.baseSalary),errors:String(entry.errors),advance:String(entry.advance),absenceDays:String(entry.absenceDays??0)};
         const existing=current[name];
-        if(!existing||existing.commissionPercent!==text.commissionPercent||existing.baseSalary!==text.baseSalary||existing.errors!==text.errors||existing.advance!==text.advance){next[name]=text;changed=true;}
+        if(!existing||existing.commissionPercent!==text.commissionPercent||existing.baseSalary!==text.baseSalary||existing.errors!==text.errors||existing.advance!==text.advance||existing.absenceDays!==text.absenceDays){next[name]=text;changed=true;}
       }
       return changed?next:current;
     });
@@ -383,39 +397,97 @@ export default function PayrollScreen({projectId=COMMON_EVENTS_PROJECT_ID}:{proj
     const baseSalary=parsePayrollNumber(input.baseSalary);
     const errors=Number(input.errors.trim());
     const advance=parsePayrollNumber(input.advance);
-    if(percent===undefined||percent>100||baseSalary===undefined||!Number.isInteger(errors)||errors<0||advance===undefined||advance>1000000){
-      Alert.alert('Kiểm tra lại','% hoa hồng từ 0 đến 100; lương cơ bản, số lỗi và ứng trước phải là số hợp lệ từ 0 trở lên.');
-      payrollMessage(name,'Số liệu chưa hợp lệ',true);
-      setPayrollInputs(current=>({...current,[name]:{commissionPercent:String(stored.commissionPercent),baseSalary:String(stored.baseSalary),errors:String(stored.errors),advance:String(stored.advance)}}));
+    const absenceDays=Number(input.absenceDays.trim());
+    if(baseSalary!==undefined&&baseSalary>1000000){
+      Alert.alert('Kiểm tra lại','Lương cơ bản không được vượt quá 1.000.000k.');
+      payrollMessage(name,'Lương CB vượt mức tối đa',true);
       return;
     }
-    if(percent===stored.commissionPercent&&baseSalary===stored.baseSalary&&errors===stored.errors&&advance===stored.advance){
-      setAppliedPayroll(current=>({...current,[name]:{commissionPercent:percent,baseSalary,errors,advance}}));
+    if(percent===undefined||percent>100||baseSalary===undefined||!Number.isInteger(errors)||errors<0||advance===undefined||advance>1000000||!Number.isInteger(absenceDays)||absenceDays<0||absenceDays>31){
+      Alert.alert('Kiểm tra lại','% hoa hồng từ 0 đến 100; lương cơ bản, số lỗi và ứng trước phải hợp lệ. Số buổi nghỉ từ 0 đến 31.');
+      payrollMessage(name,'Số liệu chưa hợp lệ',true);
+      setPayrollInputs(current=>({...current,[name]:{commissionPercent:String(stored.commissionPercent),baseSalary:String(stored.baseSalary),errors:String(stored.errors),advance:String(stored.advance),absenceDays:String(stored.absenceDays??0)}}));
+      return;
+    }
+    const appliedValue={commissionPercent:percent,baseSalary,errors,advance,absenceDays};
+    if(percent===stored.commissionPercent&&baseSalary===stored.baseSalary&&errors===stored.errors&&advance===stored.advance&&absenceDays===(stored.absenceDays??0)){
+      setAppliedPayroll(current=>({...current,[name]:appliedValue}));
       setAppliedRecorders(current=>({...current,[name]:true}));
       payrollMessage(name,'Đã lưu');
       return;
     }
-    setAppliedPayroll(current=>({...current,[name]:{commissionPercent:percent,baseSalary,errors,advance}}));
+    setAppliedPayroll(current=>({...current,[name]:appliedValue}));
     setAppliedRecorders(current=>({...current,[name]:true}));
-    await persistPayroll(name,{recorders:{...activePayroll.recorders,[name]:{commissionPercent:percent,baseSalary,errors,advance}}});
+    await persistPayroll(name,{recorders:{...activePayroll.recorders,[name]:appliedValue}});
   }
 
   const renderPayrollField=(name:string,field:keyof PayrollInputs,label:string)=>{
     const input=activePayrollInputs[name]??EMPTY_PAYROLL_INPUTS;
-    return <View style={{flexGrow:1,flexShrink:1,flexBasis:0,width:0}}>
-      <Text numberOfLines={1} style={isWeb?payrollLabelStyle:payrollLabelStyleNative}>{label}</Text>
+    const labelStyle=isWeb?payrollLabelStyle:payrollLabelStyleNative;
+    return <View style={{flexGrow:1,flexShrink:1,flexBasis:0,width:0,transform:[{translateY:-8}]}}>
+      <Text numberOfLines={1} style={[labelStyle,{alignSelf:'stretch',textAlign:'center'},(field==='errors'||field==='advance')&&{color:'#FDE047'}]}>{label}</Text>
       <Field value={input[field]} editable={isOwner} onChangeText={text=>updatePayrollInput(name,field,text)} onFocus={()=>{editingPayrollRef.current=name;}} keyboardType={field==='errors'?'number-pad':'numeric'} style={isWeb?payrollFieldStyle:payrollFieldStyleNative}/>
     </View>;
   };
+  function adjustAbsenceDays(name:string,delta:-1|1){
+    if(!isOwner)return;
+    const key=`${projectId}:${payrollMonth}:${name}`;
+    const inputValue=Number(activePayrollInputs[name]?.absenceDays??payrollEntry(name).absenceDays??0);
+    const currentValue=absenceCurrentValues.current[key]??(Number.isInteger(inputValue)&&inputValue>=0?inputValue:0);
+    const nextValue=Math.min(31,Math.max(0,currentValue+delta));
+    if(nextValue===currentValue)return;
+    absenceCurrentValues.current[key]=nextValue;
+    setPayrollInputs(current=>({...current,[name]:{...(current[name]??EMPTY_PAYROLL_INPUTS),absenceDays:String(nextValue)}}));
+    payrollMessage(name,'Đang lưu…');
+    absenceSavePending.current[key]=(absenceSavePending.current[key]??0)+1;
+    const previous=absenceSaveQueue.current[key]??Promise.resolve(absenceSavedValues.current[key]??currentValue);
+    const operation=previous.catch(()=>absenceSavedValues.current[key]??currentValue).then(()=>adjustPayrollAbsenceDays(projectId,payrollMonth,name,delta));
+    absenceSaveQueue.current[key]=operation;
+    operation.then(savedValue=>{
+      absenceSavedValues.current[key]=savedValue;
+      const pending=(absenceSavePending.current[key]??1)-1;
+      absenceSavePending.current[key]=pending;
+      if(pending>0)return;
+      delete absenceSavePending.current[key];
+      delete absenceSaveQueue.current[key];
+      absenceCurrentValues.current[key]=savedValue;
+      setPayrollInputs(current=>({...current,[name]:{...(current[name]??EMPTY_PAYROLL_INPUTS),absenceDays:String(savedValue)}}));
+      setPayroll(current=>({...current,recorders:{...current.recorders,[name]:{...(current.recorders[name]??EMPTY_RECORDER_PAYROLL),absenceDays:savedValue}}}));
+      setAppliedPayroll(current=>({...current,[name]:{...(current[name]??activePayroll.recorders[name]??EMPTY_RECORDER_PAYROLL),absenceDays:savedValue}}));
+      setAppliedRecorders(current=>({...current,[name]:true}));
+      payrollMessage(name,'Đã lưu');
+    },error=>{
+      const pending=(absenceSavePending.current[key]??1)-1;
+      absenceSavePending.current[key]=pending;
+      if(pending>0)return;
+      delete absenceSavePending.current[key];
+      delete absenceSaveQueue.current[key];
+      const savedValue=absenceSavedValues.current[key]??currentValue;
+      absenceCurrentValues.current[key]=savedValue;
+      setPayrollInputs(current=>({...current,[name]:{...(current[name]??EMPTY_PAYROLL_INPUTS),absenceDays:String(savedValue)}}));
+      setPayroll(current=>({...current,recorders:{...current.recorders,[name]:{...(current.recorders[name]??EMPTY_RECORDER_PAYROLL),absenceDays:savedValue}}}));
+      payrollMessage(name,`Chưa lưu được buổi nghỉ: ${error instanceof Error?error.message:String(error)}`,true);
+    });
+  }
+  const renderAbsenceControl=(name:string)=>{
+    const input=activePayrollInputs[name]??EMPTY_PAYROLL_INPUTS;
+    const count=Number(input.absenceDays)||0;
+    return <View style={{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:4,marginTop:2}}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Giảm buổi nghỉ của ${name}`} disabled={!isOwner||count<=0} onPress={()=>adjustAbsenceDays(name,-1)} style={{width:22,height:22,borderRadius:6,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondary,opacity:count<=0?0.45:1}}><Text style={{fontSize:15,fontWeight:'900',color:colors.ink}}>−</Text></Pressable>
+      <Text style={{fontSize:10,fontWeight:'800',color:'#FDE047'}}>Nghỉ: {input.absenceDays||'0'} buổi</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Tăng buổi nghỉ của ${name}`} disabled={!isOwner||count>=31} onPress={()=>adjustAbsenceDays(name,1)} style={{width:22,height:22,borderRadius:6,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondary,opacity:count>=31?0.45:1}}><Text style={{fontSize:15,fontWeight:'900',color:colors.ink}}>+</Text></Pressable>
+    </View>;
+  };
+
   const renderCompletedCard=(item:ProjectEvent)=><PayrollCardPressSurface onLongPress={isOwner?()=>openActionSheet(item):undefined} style={{borderWidth:1,borderColor:item.recordingBy==='Duy Anh'?colors.amount:item.recordingBy==='Sơn'?colors.successText:colors.danger,borderRadius:10,overflow:'hidden',marginBottom:4}}><Card style={{padding:4,marginBottom:0,borderRadius:9}}>
     {!!(item.completionEditHistory?.length||item.completionSongEditHistory?.length||item.recorderEditHistory?.length)&&<Text style={{alignSelf:'flex-start',color:colors.dangerText,fontSize:9,fontWeight:'800',marginBottom:2}}>Đã sửa</Text>}
-    <View style={{flexDirection:'row',alignItems:'flex-start',gap:3}}><Text style={{flex:1,minWidth:0,fontSize:10,fontWeight:'800',color:colors.ink}}>{formatVietnamTime(item.startsAt.toDate())}-{item.title}({item.completedSongCount??1})-{EVENT_LABELS[item.type]}-<Text style={{color:colors.amount}}>{formatAmount(item.completedAmount)}</Text>{item.quickTakeSongCount!=null&&<Text style={{color:colors.dangerText,fontWeight:'800'}}> - Lấy nhanh ({item.quickTakeSongCount} bài)</Text>}{item.quickTakeDoneSongCount!=null&&<Text style={{color:colors.successText,fontWeight:'800'}}> - Đã làm ({item.quickTakeDoneSongCount} bài)</Text>}</Text><Text style={{width:54,textAlign:'right',fontSize:10,color:item.recordingBy==='Duy Anh'?colors.amount:item.recordingBy==='Sơn'?colors.successText:colors.dangerText,fontWeight:'800'}}>{item.recordingBy??''}</Text></View>
+    <View style={{flexDirection:'row',alignItems:'flex-start',gap:3}}><Text style={{flex:1,minWidth:0,fontSize:10,fontWeight:'800',color:colors.ink}}>{formatVietnamTime(item.startsAt.toDate())}-{item.title}({item.completedSongCount??1})-{EVENT_LABELS[item.type]}{item.type==='group'&&item.groupSize?`(${item.groupSize})`:''}-<Text style={{color:colors.amount}}>{formatAmount(item.completedAmount)}</Text>{item.quickTakeSongCount!=null&&<Text style={{color:colors.dangerText,fontWeight:'800'}}> - Lấy nhanh ({item.quickTakeSongCount} bài)</Text>}{item.quickTakeDoneSongCount!=null&&<Text style={{color:colors.successText,fontWeight:'800'}}> - Đã làm ({item.quickTakeDoneSongCount} bài)</Text>}</Text><Text style={{width:54,textAlign:'right',fontSize:10,color:item.recordingBy==='Duy Anh'?colors.amount:item.recordingBy==='Sơn'?colors.successText:colors.dangerText,fontWeight:'800'}}>{item.recordingBy??''}</Text></View>
     {!!item.completionNotes&&<Text style={{fontSize:9,color:colors.ink,marginTop:2}}>Chú thích: {item.completionNotes}</Text>}
     {!!(item.completionEditHistory?.length||item.completionSongEditHistory?.length||item.recorderEditHistory?.length)&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:4,marginTop:5}}><Button compact secondary style={cardActionButtonStyle} title="Lịch sử sửa" onPress={()=>setHistoryEvent(item)}/></View>}
   </Card></PayrollCardPressSurface>;
 
   const renderCompletedDayColumn=(day:CompletedDayGroup|undefined,index:number)=>day?<View key={day.key} style={{width:'50%',minWidth:0,padding:8,borderRightWidth:index===0?StyleSheet.hairlineWidth:0,borderColor:isDark?'#FFFFFF':'#000000'}}>
-    <View style={{backgroundColor:colors.bg,paddingTop:6,paddingBottom:4,marginBottom:4,flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:3}}><Text style={[{fontSize:12,fontWeight:'800',color:isDark?'#4A8CCB':'#0B4A8A'},payrollTodayStyle(day.isToday,isDark)]}>{day.title}:</Text><Text style={{fontSize:12,fontWeight:'800',color:colors.dangerText}}>{day.amount}</Text></View>
+    <View style={{backgroundColor:colors.bg,paddingTop:6,paddingBottom:4,marginBottom:4,flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:3}}><Text style={[{fontSize:12,fontWeight:'800',color:isDark?'#4A8CCB':'#0B4A8A'},payrollTodayStyle(day.isToday,isDark)]}>{day.title}:</Text><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{flexShrink:1,minWidth:0,fontSize:12,fontWeight:'800',color:colors.dangerText}}>{day.amount}</Text></View>
     {day.events.map(event=><View key={event.id}>{renderCompletedCard(event)}</View>)}
   </View>:<View key={`empty-${index}`} style={{width:'50%'}}/>;
   const renderCompletedRow=({item}: {item:CompletedListItem})=><View style={{width:'100%',minWidth:0,flexDirection:'row',borderTopWidth:StyleSheet.hairlineWidth,borderLeftWidth:StyleSheet.hairlineWidth,borderRightWidth:StyleSheet.hairlineWidth,borderColor:isDark?'#FFFFFF':'#000000'}}>{renderCompletedDayColumn(item.left,0)}{renderCompletedDayColumn(item.right,1)}</View>;
@@ -427,7 +499,7 @@ export default function PayrollScreen({projectId=COMMON_EVENTS_PROJECT_ID}:{proj
       <View style={{width:16,height:16,alignItems:'center',justifyContent:'center'}}><Ionicons name="funnel-outline" size={14} color={colors.ink} style={Platform.OS==='android'?{includeFontPadding:false,transform:[{translateX:5}]}:undefined}/></View><Text numberOfLines={1} style={{fontSize:13,fontWeight:'700',color:colors.ink}}>{formatVietnamMonth(pickerDate)}</Text>
       <View  style={[{pointerEvents: "none"}, {position:'absolute',top:0,left:0,right:0,bottom:0,borderRadius:10,borderWidth:StyleSheet.hairlineWidth,borderColor:colors.border,zIndex:5}]}/>
     </Pressable>
-  </View>,[colors.border,colors.ink,isDark,isWeb,pickerDate]);
+  </View>,[blurTarget,colors.border,colors.ink,isDark,isWeb,pickerDate]);
   useEffect(()=>{if(isFocused)setToolbar('payroll',payrollToolbarControls);},[isFocused,payrollToolbarControls,setToolbar]);
   useEffect(()=>{if(!isFocused)return;return()=>setToolbar('payroll',null);},[isFocused,setToolbar]);
 
@@ -439,7 +511,7 @@ export default function PayrollScreen({projectId=COMMON_EVENTS_PROJECT_ID}:{proj
   const showSummarySalaryBelow=windowWidth<380;
   const showRecorderSalaryColumn=!showSummarySalaryBelow&&PAID_RECORDERS.some(name=>!!activeAppliedRecorders[name]);
   const payrollHeader=<>
-    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'flex-end',marginBottom:10}}><View style={{position:'relative',flexDirection:'row',alignItems:'center',justifyContent:'flex-end',flexShrink:1,alignSelf:isDesktopWeb?'auto':'stretch',width:'100%',minHeight:20}}><Pressable accessibilityRole="button" accessibilityLabel={showPayrollTable?'Thu gọn bảng lương':'Hiện bảng lương'} onPress={()=>setShowPayrollTable(value=>!value)} style={{position:'absolute',left:'50%',marginLeft:-48,zIndex:1,width:96,height:20,paddingHorizontal:8,borderRadius:10,borderWidth:1,borderColor:showPayrollTable?colors.dangerButton:colors.border,backgroundColor:showPayrollTable?colors.dangerButton:colors.secondary,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:5}}><Ionicons name={showPayrollTable?'chevron-up':'chevron-down'} size={14} color={showPayrollTable?colors.onDanger:colors.ink}/><Text style={{fontSize:11,fontWeight:'800',color:showPayrollTable?colors.onDanger:colors.ink}}>{showPayrollTable?'Thu gọn':'Hiện bảng'}</Text></Pressable><Text numberOfLines={1} style={{flexShrink:1,maxWidth:isDesktopWeb?142:'32%',textAlign:'right',fontSize:12,fontWeight:'800',color:colors.ink}}>Sơn: {formatAmount(sonTotals.amount)} · {sonTotals.songCount} bài</Text></View></View>
+    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'flex-end',marginBottom:10}}><View style={{position:'relative',flexDirection:'row',alignItems:'center',justifyContent:'flex-end',flexShrink:1,alignSelf:isDesktopWeb?'auto':'stretch',width:'100%',minHeight:20}}><Pressable accessibilityRole="button" accessibilityLabel={showPayrollTable?'Thu gọn bảng lương':'Hiện bảng lương'} onPress={()=>setShowPayrollTable(value=>!value)} style={{position:'absolute',left:'50%',marginLeft:-48,zIndex:1,width:96,height:20,paddingHorizontal:8,borderRadius:10,borderWidth:1,borderColor:showPayrollTable?colors.dangerButton:colors.border,backgroundColor:showPayrollTable?colors.dangerButton:colors.secondary,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:5}}><Ionicons name={showPayrollTable?'chevron-up':'chevron-down'} size={14} color={showPayrollTable?colors.onDanger:colors.ink}/><Text style={{fontSize:11,fontWeight:'800',color:showPayrollTable?colors.onDanger:colors.ink}}>{showPayrollTable?'Thu gọn':'Hiện bảng'}</Text></Pressable><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{flexShrink:1,maxWidth:isDesktopWeb?142:'32%',textAlign:'right',fontSize:12,fontWeight:'800',color:colors.ink}}>Sơn: {formatAmount(sonTotals.amount)} · {sonTotals.songCount} bài</Text></View></View>
     <DesktopCompactProvider enabled>{showPayrollTable?<View style={{marginBottom:10,padding:1,borderRadius:19,borderWidth:1,borderColor:'#FFFFFF55',backgroundColor:'#0B4A8A',...(Platform.OS==='web'?{boxShadow:`0 4px 10px ${isDark?'rgba(93,162,232,0.16)':'rgba(11,74,138,0.16)'}`}:{shadowColor:isDark?'#5DA2E8':'#0B4A8A',shadowOffset:{width:0,height:4},shadowOpacity:0.16,shadowRadius:10,elevation:4}),...(isDesktopWeb?{width:'100%',maxWidth:980,alignSelf:'center' as const}:{})}}>
     <LinearGradient colors={SKY_BLUE_HEADER_COLORS} start={{x:0,y:0}} end={{x:0,y:1}} style={{padding:isDesktopWeb?14:17,borderRadius:17}}>
       <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}>
@@ -447,34 +519,35 @@ export default function PayrollScreen({projectId=COMMON_EVENTS_PROJECT_ID}:{proj
           <Text numberOfLines={1} style={{fontSize:14,fontWeight:'800',color:'#FFFFFF',flexShrink:1}}>{formatPayrollMonthTitle(pickerDate)}</Text>
 
         </View>
-        <Text style={{fontSize:12,fontWeight:'700',color:'#FFFFFF'}}>Tổng thu: {formatAmount(totalAmount)} · {totalSongs} bài</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={{flexShrink:1,minWidth:0,textAlign:'right',fontSize:12,fontWeight:'700',color:'#FFFFFF'}}>Tổng thu: {formatAmount(totalAmount)} · {totalSongs} bài</Text>
       </View>
       {monthlyTotalsByRecorder.filter(({name})=>name!=='Sơn').map(({name,amount,songCount,quickTakeDoneSongCount})=>{
         const paid=PAID_RECORDERS.some(item=>item===name);
         const savingPayroll=payrollStatus[name]?.text==='Đang lưu…';
         return <View key={name} style={{marginTop:8,borderTopWidth:1,borderTopColor:colors.border,paddingTop:8}}>
           <View style={{flexDirection:'row',alignItems:'center',gap:recorderSummaryGap}}>
-            <Text numberOfLines={1} style={[{width:recorderNameColumnWidth,fontSize:13,fontWeight:'800',color:name==='Duy Anh'||name==='Duy'?payrollRecorderRed:'#FFFFFF'},payrollTextShadow(name==='Duy Anh'||name==='Duy')]}>{name}</Text>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{width:recorderAmountColumnWidth,flexShrink:0,textAlign:'right',fontSize:isDesktopWeb?12:11,fontWeight:'700',color:'#FFFFFF'}}>{formatAmount(amount)}</Text>
-            <Text numberOfLines={1} style={{width:recorderSongColumnWidth,flexShrink:0,textAlign:'right',fontSize:isDesktopWeb?12:11,fontWeight:'700',color:'#FFFFFF'}}>· {songCount} bài</Text>
-            {showRecorderSalaryColumn&&<><View style={{flex:1}}/><View style={{width:recorderSalaryColumnWidth,flexShrink:0,alignItems:'flex-end'}}>{paid&&!!activeAppliedRecorders[name]&&<Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[{fontSize:isDesktopWeb?14:12,fontWeight:'800',color:payrollRecorderRed},payrollTextShadow(true)]}>Lương: {formatAmount(salaryOf(name,amount,quickTakeDoneSongCount))}</Text>}</View></>}
+            <Text numberOfLines={1} style={[{width:recorderNameColumnWidth,fontSize:13,fontWeight:'800',color:name==='Duy Anh'||name==='Duy'?payrollRecorderRed:'#FFFFFF',transform:[{translateY:name==='Duy Anh'||name==='Duy'?-2:8}]},payrollTextShadow(name==='Duy Anh'||name==='Duy')]}>{name}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[{flex:1,minWidth:recorderAmountColumnWidth,textAlign:'right',fontSize:isDesktopWeb?12:11,fontWeight:'700',color:colors.dangerText},payrollTextShadow(true)]}>{formatAmount(amount)}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[{width:recorderSongColumnWidth,flexShrink:0,textAlign:'right',fontSize:isDesktopWeb?12:11,fontWeight:'700',color:colors.dangerText},payrollTextShadow(true)]}>· {songCount} bài</Text>
+            {showRecorderSalaryColumn&&<View style={{flex:1,minWidth:recorderSalaryColumnWidth}}>{paid&&!!activeAppliedRecorders[name]&&<Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[{width:'100%',textAlign:'right',fontSize:isDesktopWeb?14:12,fontWeight:'800',color:payrollRecorderRed},payrollTextShadow(true)]}>Lương: {formatAmount(salaryOf(name,amount,quickTakeDoneSongCount))}</Text>}</View>}
           </View>
           {showSummarySalaryBelow&&paid&&!!activeAppliedRecorders[name]&&<Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[{marginLeft:recorderNameColumnWidth+recorderSummaryGap,fontSize:12,fontWeight:'800',color:payrollRecorderRed,textAlign:'right'},payrollTextShadow(true)]}>Lương: {formatAmount(salaryOf(name,amount,quickTakeDoneSongCount))}</Text>}
-          {name==='Duy Anh'&&quickTakeDoneSongCount>0&&<Text numberOfLines={1} style={{marginLeft:recorderNameColumnWidth+recorderSummaryGap,fontSize:11,fontWeight:'800',color:colors.successText}}>Lấy nhanh ({quickTakeDoneSongCount} bài) ({formatAmount(quickTakeDoneSongCount*QUICK_TAKE_SONG_BONUS)})</Text>}
+          {name==='Duy Anh'&&quickTakeDoneSongCount>0&&<Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{marginLeft:recorderNameColumnWidth+recorderSummaryGap,fontSize:11,fontWeight:'800',color:colors.successText}}>Lấy nhanh ({quickTakeDoneSongCount} bài) ({formatAmount(quickTakeDoneSongCount*QUICK_TAKE_SONG_BONUS)})</Text>}
+          {paid&&renderAbsenceControl(name)}
           {paid&&(isWeb
             ?<View style={{flexDirection:'row',alignItems:'flex-end',gap:6,marginTop:6}}>
-              {renderPayrollField(name,'commissionPercent','Hoa hồng (%)')}
-              {renderPayrollField(name,'baseSalary','Lương CB (k)')}
-              {renderPayrollField(name,'errors','Số lỗi (50k/lỗi)')}
-              {renderPayrollField(name,'advance','Ứng trước (k)')}
-              {isOwner&&<View style={{height:34,justifyContent:'center',marginBottom:8}}><Button compact success style={{paddingVertical:8,paddingHorizontal:8,marginTop:0,marginBottom:0,borderRadius:6}} title={savingPayroll?'Đang lưu…':'Áp dụng'} disabled={savingPayroll} onPress={()=>void commitRecorderPayroll(name)}/></View>}
+              {renderPayrollField(name,'commissionPercent','Hoa hồng')}
+              {renderPayrollField(name,'baseSalary','Lương CB')}
+              {renderPayrollField(name,'errors','Số lỗi')}
+              {renderPayrollField(name,'advance','Ứng trước')}
+              {isOwner&&<View style={{height:34,justifyContent:'center',marginBottom:8,transform:[{translateY:-8}]}}><Button compact success style={{width:44,paddingVertical:8,paddingHorizontal:0,marginTop:0,marginBottom:0,borderRadius:6}} labelStyle={{fontSize:8}} title={savingPayroll?'Lưu…':'Áp dụng'} disabled={savingPayroll} onPress={()=>void commitRecorderPayroll(name)}/></View>}
             </View>
             :<View style={{flexDirection:'row',alignItems:'flex-end',gap:4,marginTop:8}}>
               {renderPayrollField(name,'commissionPercent','Hoa hồng')}
               {renderPayrollField(name,'baseSalary','Lương CB')}
               {renderPayrollField(name,'errors','Số lỗi')}
               {renderPayrollField(name,'advance','Ứng trước')}
-              {isOwner&&<View style={{height:38,justifyContent:'center',marginBottom:4}}><Button success style={{width:60,height:38,justifyContent:'center',marginTop:0,marginBottom:0,paddingHorizontal:2,paddingVertical:0}} labelStyle={{fontSize:10}} title={savingPayroll?'Đang lưu…':'Áp dụng'} disabled={savingPayroll} onPress={()=>void commitRecorderPayroll(name)}/></View>}
+              {isOwner&&<View style={{height:38,justifyContent:'center',marginBottom:4,transform:[{translateY:-8}]}}><Button success style={{width:44,height:38,justifyContent:'center',marginTop:0,marginBottom:0,paddingHorizontal:0,paddingVertical:0}} labelStyle={{fontSize:8}} title={savingPayroll?'Lưu…':'Áp dụng'} disabled={savingPayroll} onPress={()=>void commitRecorderPayroll(name)}/></View>}
             </View>)}
           {!!payrollStatus[name]&&<Text style={{marginTop:isWeb?-6:2,marginBottom:4,fontSize:isWeb?11:13,fontWeight:'800',textAlign:'right',color:payrollStatus[name].failed?'#FFD1D1':payrollStatus[name].text==='Đã lưu'?'#D1FAE5':'#FFFFFF'}}>{payrollStatus[name].text}</Text>}
         </View>;

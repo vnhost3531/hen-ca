@@ -28,14 +28,14 @@ if (!existsSync(bundleDir)) throw new Error('Không tìm thấy bundle web trong
 const bundle = readdirSync(bundleDir).find(name => name.startsWith('entry-') && name.endsWith('.js'));
 if (!bundle) throw new Error('Không tìm thấy tệp bundle entry-*.js.');
 
-for (const file of ['manifest.webmanifest', 'service-worker.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png']) {
+for (const file of ['manifest.webmanifest', 'service-worker.js', 'pcm-capture.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png']) {
   copyFileSync(join(publicDir, file), join(dist, file));
 }
 
 const serviceWorkerPath = join(dist, 'service-worker.js');
 const serviceWorker = readFileSync(serviceWorkerPath, 'utf8');
 if (!serviceWorker.includes('__APP_BUILD_ID__')) throw new Error('Service worker build marker is missing.');
-const buildId = `${Date.now()}-${bundle}`;
+const buildId = bundle;
 writeFileSync(serviceWorkerPath, serviceWorker.replace('__APP_BUILD_ID__', buildId), 'utf8');
 
 const boot = readFileSync(join(publicDir, 'service-worker-boot.js'), 'utf8')

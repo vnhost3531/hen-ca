@@ -35,7 +35,7 @@ export function ScheduleHeaderTitle() {
   const title=pathname==='/schedule'?'Lịch hẹn'
     :pathname==='/projects'?'Dự án'
     :pathname==='/trash'?'Rác lưu trữ'
-    :pathname.endsWith('/chat')?'Trò chuyện'
+    :pathname==='/audio-detector'?'Pitch / Key'
     :pathname.endsWith('/events/new')?'Lịch hẹn mới'
     :pathname.includes('/events/')?'Chi tiết lịch'
     :pathname==='/payroll'?'Bảng lương'

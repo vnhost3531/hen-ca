@@ -38,7 +38,7 @@ function AppHeaderLeft(){
   const pathname=usePathname();
   const {colors}=useTheme();
   if(pathname==='/schedule')return null;
-  if(['/projects','/chat','/payroll','/settings'].includes(pathname))return null;
+  if(['/projects','/payroll','/settings','/audio-detector'].includes(pathname))return null;
   return <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={()=>{if(router.canGoBack())router.back();else router.replace(headerBackFallback(pathname));}} style={({pressed})=>[{width:29,height:29,borderRadius:14,alignItems:'center',justifyContent:'center',backgroundColor:colors.secondary,borderWidth:1,borderColor:colors.secondaryBorder},pressed&&{opacity:0.8}]}>
     <Text style={{fontSize:21,color:colors.ink}}>‹</Text>
   </Pressable>;
@@ -71,7 +71,8 @@ export function AppHeaderBar(){
   const showPayrollToolbar=pathname==='/payroll';
   const showScheduleToolbar=pathname==='/schedule';
   const showSettingsTheme=pathname==='/settings';
-  const isTabRoute=showPayrollToolbar||showScheduleToolbar||showSettingsTheme||pathname==='/chat';
+  const showAssistantToolbar=pathname==='/assistant';
+  const isTabRoute=showPayrollToolbar||showScheduleToolbar||showSettingsTheme||pathname==='/audio-detector';
   const accountName=user?(accountLabels[user.uid]??user.email?.split('@')[0]??user.displayName??''):'';
   return <View style={{height:APP_HEADER_HEIGHT+insets.top,paddingTop:insets.top,position:'relative',zIndex:20,elevation:20}}>
     <View style={{flex:1,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:10}}>
@@ -84,6 +85,11 @@ export function AppHeaderBar(){
       </>:showSettingsTheme?<> 
         <AccountBadge label={accountName} maxWidth={desktopWeb?130:88} desktop={desktopWeb}/>
         <View style={{flex:1,alignItems:'flex-end'}}><ThemeToggle scale={0.7}/></View>
+      </>:showAssistantToolbar?<>
+        <View style={{flex:1,flexDirection:'row',alignItems:'center',minWidth:0}}>
+          <View style={{marginRight:8}}><AppHeaderLeft/></View>
+          <View style={{flex:1,minWidth:0}}>{toolbar}</View>
+        </View>
       </>:isTabRoute?<View style={{flex:1,flexDirection:'row',alignItems:'center'}}><AccountBadge label={accountName} maxWidth={desktopWeb?130:88} desktop={desktopWeb}/></View>:<> 
         <View  style={[{pointerEvents: "none"}, {position:'absolute',left:0,right:0,top:0,bottom:0,alignItems:'center',justifyContent:'center'}]}><ScheduleHeaderTitle/></View>
         <View style={{flexDirection:'row',alignItems:'center',width:desktopWeb?250:110}}><AppHeaderLeft/><View style={{marginLeft:6}}><AccountBadge label={accountName} maxWidth={desktopWeb?150:70} desktop={desktopWeb}/></View></View>

@@ -3,7 +3,7 @@ import {Platform, type View} from 'react-native';
 import {BlurTargetView} from 'expo-blur';
 import type {ReactNode} from 'react';
 
-export type AppBlurTargetRoute='schedule'|'projects'|'chat'|'payroll'|'settings'|'trash';
+export type AppBlurTargetRoute='schedule'|'projects'|'payroll'|'settings'|'trash'|'audio-detector';
 export const AppBlurTargetRefsContext=createContext<Record<AppBlurTargetRoute,RefObject<View|null>>|null>(null);
 
 export function useAppBlurTarget(route:AppBlurTargetRoute){

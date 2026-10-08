@@ -1,5 +1,32 @@
-import { FieldValue, Firestore } from 'firebase-admin/firestore';
+import { FieldValue, Firestore, Timestamp } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
+
+export async function deleteArchivedEvent(db:Firestore,uid:string|undefined,data:{projectId?:unknown;eventId?:unknown;deletionNote?:unknown}){
+  if(!uid)throw new HttpsError('unauthenticated','Bạn cần đăng nhập.');
+  const projectId=documentId(data.projectId);
+  const eventId=documentId(data.eventId);
+  const note=typeof data.deletionNote==='string'?data.deletionNote.trim():'';
+  if(note.length>500)throw new HttpsError('invalid-argument','Chú thích xóa tối đa 500 ký tự.');
+  const ref=db.doc(`projects/${projectId}/events/${eventId}`);
+  const trash=db.collection(`users/${uid}/eventTrash`).doc();
+  const job=db.collection('eventDeletionJobs').doc();
+  return db.runTransaction(async tx=>{
+    const event=await tx.get(ref);
+    if(!event.exists)return {deletedCount:0};
+    if(projectId!=='_common'){
+      const project=await tx.get(db.doc(`projects/${projectId}`));
+      if(!project.exists||project.get('ownerId')!==uid)throw new HttpsError('permission-denied','Chỉ chủ dự án được xóa lịch.');
+    }
+    const profile=await tx.get(db.doc(`users/${uid}`));
+    const isSon=uid==='hen-ca-account-son'||profile.get('account')==='son';
+    const value=event.data()!;
+    const title=String(value.title??'Lịch hẹn');
+    tx.set(trash,{projectId,eventId,title,event:value,...(note?{deletionNote:note}:{}),deletedAt:FieldValue.serverTimestamp(),...(value.status==='completed'?{}:{expiresAt:Timestamp.fromMillis(Date.now()+24*60*60*1000)})});
+    tx.delete(ref);
+    tx.set(job,{projectId,deletedBy:uid,...(isSon?{deletedByName:'Sơn'}:{}),notify:isSon,events:[{id:eventId,title}],createdAt:FieldValue.serverTimestamp(),processedAt:null});
+    return {deletedCount:1};
+  });
+}
 
 export function documentId(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.includes('/') || value === '.' || value === '..' || value.length > 256) {

@@ -1,29 +1,7 @@
-// Registers the push service worker as early as possible so a first visit that
-// ends before React mounts can still receive notifications.
-// Expo already injects the hashed entry bundle, so this file only adds the
-// worker registration plus a fallback loader for the static index.html.
+// Registers the push service worker early without reloading the app when it takes control.
 (function () {
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (refreshing) return;
-      refreshing = true;
-      window.location.reload();
-    });
-
     navigator.serviceWorker.register('/service-worker.js', {scope: '/', updateViaCache: 'none'})
-      .then(function (registration) {
-        var checkForUpdate = function () {
-          registration.update().catch(function () {});
-        };
-        checkForUpdate();
-        window.setInterval(function () {
-          if (!document.hidden) checkForUpdate();
-        }, 30000);
-        document.addEventListener('visibilitychange', function () {
-          if (!document.hidden) checkForUpdate();
-        });
-      })
       .catch(function (error) {
         console.info('Chưa cập nhật được service worker.', error);
       });

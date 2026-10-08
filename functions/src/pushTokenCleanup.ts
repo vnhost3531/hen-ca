@@ -1,6 +1,6 @@
 import {getFirestore, Timestamp, type QueryDocumentSnapshot} from 'firebase-admin/firestore';
 
-const TOKEN_RETENTION_MS = 60 * 24 * 60 * 60 * 1000;
+const TOKEN_RETENTION_MS = 5 * 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 300;
 const TRANSACTION_BATCH_SIZE = 40;
 

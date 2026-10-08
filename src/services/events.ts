@@ -1,6 +1,6 @@
 import {
   addDoc, arrayUnion,
-  deleteDoc,
+  type Query, type DocumentData,
   getDoc,
   getDocs,
   getCountFromServer,
@@ -11,36 +11,18 @@ import {
   query,
   serverTimestamp,
   Timestamp,
-} from 'firebase/firestore'; import { Platform } from 'react-native'; import { auth, db } from '@/lib/firebase'; import { EventInput,normalizeEvent,validateEvent } from '@/lib/validation'; import { EventType, ProjectEvent } from '@/lib/types';
+} from 'firebase/firestore'; import { Platform } from 'react-native'; import { auth, db, functions } from '@/lib/firebase'; import { EventInput,normalizeEvent,validateEvent } from '@/lib/validation'; import { EventType, ProjectEvent } from '@/lib/types';
 import {vietnamDayNumber, vietnamPickerDateAfterMonths, vietnamPickerDateToInstant} from '@/lib/vietnamTime';
 import { cancelEventReminderLocally, notifyEventRestoredLocally, sendEventCancelledPush, sendEventRestoredPush } from '@/lib/notifications';
-import { archiveEvent } from '@/lib/trash';
+import {httpsCallable} from 'firebase/functions';
 
 export const COMMON_EVENTS_PROJECT_ID = '_common';
 
 async function deleteEventFromClient(projectId:string,eventId:string,deletionNote?:string){
-  const eventRef=doc(db,'projects',projectId,'events',eventId);
-  let step='Tải lịch';
-  try{
-    const event=await getDoc(eventRef);
-    if(!event.exists())return {deletedCount:0};
-    const uid=auth.currentUser?.uid;
-    if(!uid)throw new Error('Hãy đăng nhập để xóa lịch.');
-    step='Tải bình luận';
-    const comments=await getDocs(collection(eventRef,'comments'));
-    step='Lưu lịch vào thùng rác';
-    await archiveEvent(uid,projectId,eventId,{id:event.id,...event.data()} as ProjectEvent,deletionNote);
-    step='Xóa bình luận';
-    await Promise.all(comments.docs.map(comment=>deleteDoc(comment.ref)));
-    step='Xóa lịch';
-    await deleteDoc(eventRef);
-    void cancelEventReminderLocally(projectId,eventId).catch(error=>console.info('Lịch đã xóa; chưa hủy được nhắc cục bộ.',error));
-    return {deletedCount:1};
-  }catch(error){
-    const code=(error as {code?:string})?.code;
-    const message=error instanceof Error?error.message:String(error);
-    throw new Error(`${step} thất bại${code?` (${code})`:''}: ${message}`);
-  }
+  const remove=httpsCallable<{projectId:string;eventId:string;archive:true;deletionNote?:string},{deletedCount:number}>(functions,'deleteEvents');
+  const result=await remove({projectId,eventId,archive:true,...(deletionNote?{deletionNote}: {})});
+  void cancelEventReminderLocally(projectId,eventId).catch(error=>console.info('Lịch đã xóa; chưa hủy được nhắc cục bộ.',error));
+  return result.data;
 }
 export async function deleteEvent(projectId:string,eventId:string,deletionNote?:string){
   return deleteEventFromClient(projectId,eventId,deletionNote);
@@ -61,7 +43,7 @@ export async function deleteEventsOnDate(projectId:string,date:Date){
 }
 export async function createEvent(projectId:string,uid:string,input:EventInput){const v=normalizeEvent(input);const latestAllowedDay=vietnamDayNumber(vietnamPickerDateToInstant(vietnamPickerDateAfterMonths(2)));if(vietnamDayNumber(v.startsAt)>latestAllowedDay)throw new Error('Không thể tạo lịch hẹn quá hai tháng kể từ hôm nay.');return addDoc(collection(db,'projects',projectId,'events'),{...v,type:v.type??'solo',startsAt:Timestamp.fromDate(v.startsAt),createdBy:uid,createdPlatform:Platform.OS==='web'?'web':'native',createdAt:serverTimestamp(),reminderSentAt:null,status:'scheduled'});}
 export async function editScheduledEvent(projectId:string,eventId:string,input:{title:string;phoneNumber:string;startsAt:Date;startsAtChanged:boolean;description:string;type:EventType}){
-  const value={...input,title:input.title.trim(),phoneNumber:input.phoneNumber.trim(),description:input.description.trim()};
+  const value=normalizeEvent(input);
   const errors=validateEvent(value);
   if(errors.length)throw new Error(errors.join('\n'));
   const eventRef=doc(db,'projects',projectId,'events',eventId);
@@ -141,17 +123,19 @@ export async function startRecording(projectId:string,eventId:string,recordingBy
     transaction.update(eventRef,{status:'recording',recordingStartedAt:serverTimestamp(),recordingBy,...(recordingUpdate??{type:deleteField()})});
   });
 }
-export async function completeEvent(projectId:string,eventId:string,amount:number,completionNotes:string,songCount:number,form:{type:EventType;description:string;recordingBy:string;quickTakeSongCount?:number|null}){
+export async function completeEvent(projectId:string,eventId:string,amount:number,completionNotes:string,songCount:number,form:{type:EventType;description:string;recordingBy:string;quickTakeSongCount?:number|null;groupSize?:number|null}){
   if(!Number.isFinite(amount)||amount<0)throw new Error('Số tiền phải là số từ 0 trở lên.');
   if(!Number.isInteger(songCount)||songCount<1)throw new Error('Số bài phải là số nguyên từ 1 trở lên.');
   if(form.quickTakeSongCount!=null&&(!Number.isInteger(form.quickTakeSongCount)||form.quickTakeSongCount<1||form.quickTakeSongCount>songCount))throw new Error('Số bài lấy nhanh phải từ 1 đến số bài đã nhập.');
   const notes=completionNotes.trim();
   if(notes.length>500)throw new Error('Chú thích tối đa 500 ký tự.');
   if(!['solo','duet','spoken','group'].includes(form.type))throw new Error('Hình thức không hợp lệ.');
+  const groupSize=form.type==='group'?form.groupSize??null:null;
+  if(form.type==='group'&&(!Number.isInteger(groupSize)||(groupSize as number)<3))throw new Error('Số người trong tốp ca phải là số nguyên từ 3 trở lên.');
   if(!['S\u01a1n','Duy Anh','Duy'].includes(form.recordingBy))throw new Error('Ng\u01b0\u1eddi thu kh\u00f4ng h\u1ee3p l\u1ec7.');
   const description=form.description.trim();
   if(description.length>100)throw new Error('Chú thích tốp ca tối đa 100 ký tự.');
-  await updateDoc(doc(db,'projects',projectId,'events',eventId),{status:'completed',completedAmount:amount,completedSongCount:songCount,quickTakeSongCount:form.quickTakeSongCount??null,completionNotes:notes,completedAt:serverTimestamp(),recordingBy:form.recordingBy,type:form.type,description});
+  await updateDoc(doc(db,'projects',projectId,'events',eventId),{status:'completed',completedAmount:amount,completedSongCount:songCount,quickTakeSongCount:form.quickTakeSongCount??null,completionNotes:notes,completedAt:serverTimestamp(),recordingBy:form.recordingBy,type:form.type,description,groupSize});
 }
 export async function editCompletedEvent(projectId:string,eventId:string,amount:number,reason:string){
   if(!Number.isFinite(amount)||amount<0)throw new Error('Số tiền phải là số từ 0 trở lên.');
@@ -212,6 +196,19 @@ export async function editCompletedRecorder(projectId:string,eventId:string,reco
   const previousRecorder=String(snapshot.get('recordingBy')??'Chưa chọn');
   await updateDoc(eventRef,{recordingBy,recorderEditHistory:arrayUnion({previousRecorder,updatedRecorder:recordingBy,reason:trimmedReason,editedAt:Timestamp.now()})});
 }
+// Prefer the first server snapshot; fall back to cache if connectivity is slow.
+function subscribeFreshSchedule(eventsQuery:Query<DocumentData>,cb:(events:ProjectEvent[])=>void,onError?:(error:Error)=>void){
+  let ready=false;
+  let cached:ProjectEvent[]|undefined;
+  const fallback=setTimeout(()=>{ready=true;if(cached)cb(cached);},5000);
+  const stop=onSnapshot(eventsQuery,{includeMetadataChanges:true},snapshot=>{
+    const events=snapshot.docs.map(d=>({id:d.id,...d.data()} as ProjectEvent));
+    cached=events;
+    if(!snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites){ready=true;clearTimeout(fallback);}
+    if(ready)cb(events);
+  },error=>{clearTimeout(fallback);onError?.(error);});
+  return()=>{clearTimeout(fallback);stop();};
+}
 export function subscribeEventsInRange(
   projectId:string,
   startAt:Date,
@@ -220,16 +217,9 @@ export function subscribeEventsInRange(
   onError?:(error:Error)=>void
 ) {
   const events=collection(db,'projects',projectId,'events');
-  return onSnapshot(
-    query(
-      events,
-      where('startsAt','>=',Timestamp.fromDate(startAt)),
-      where('startsAt','<',Timestamp.fromDate(endAt)),
-      orderBy('startsAt')
-    ),
-    {includeMetadataChanges:true},
-    snapshot=>cb(snapshot.docs.map(d=>({id:d.id,...d.data()} as ProjectEvent))),
-    onError
+  return subscribeFreshSchedule(
+    query(events,where('startsAt','>=',Timestamp.fromDate(startAt)),where('startsAt','<',Timestamp.fromDate(endAt)),orderBy('startsAt')),
+    cb,onError
   );
 }
 export function subscribeCompletedEventsInRange(
@@ -254,23 +244,20 @@ export function subscribeCompletedEventsInRange(
   );
 }
 export function subscribePinnedEvents(projectId:string,cb:(v:ProjectEvent[])=>void,onError?:(error:Error)=>void) {
-  return onSnapshot(
+  return subscribeFreshSchedule(
     query(collection(db,'projects',projectId,'events'),where('status','in',['recording','not-arrived'])),
-    {includeMetadataChanges:true},
-    snapshot=>cb(snapshot.docs.map(d=>({id:d.id,...d.data()} as ProjectEvent))),
-    onError
+    cb,onError
   );
 }
 export function subscribeOverdueEvents(projectId:string,through:Date,cb:(v:ProjectEvent[])=>void,onError?:(error:Error)=>void) {
-  return onSnapshot(
+  return subscribeFreshSchedule(
     query(
       collection(db,'projects',projectId,'events'),
       where('status','==','scheduled'),
       where('startsAt','<',Timestamp.fromDate(through)),
       orderBy('startsAt')
     ),
-    {includeMetadataChanges:true},
-    snapshot=>cb(snapshot.docs.map(d=>({id:d.id,...d.data()} as ProjectEvent))),
+    cb,
     onError
   );
 }

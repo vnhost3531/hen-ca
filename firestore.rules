@@ -41,11 +41,12 @@ service cloud.firestore {
     }
     function validRecorderPayroll(entry) {
       return entry is map
-        && entry.keys().hasOnly(['commissionPercent', 'baseSalary', 'errors', 'advance'])
+        && entry.keys().hasOnly(['commissionPercent', 'baseSalary', 'errors', 'advance', 'absenceDays'])
         && entry.commissionPercent is number && entry.commissionPercent >= 0 && entry.commissionPercent <= 100
         && entry.baseSalary is number && entry.baseSalary >= 0 && entry.baseSalary <= 1000000
         && entry.errors is int && entry.errors >= 0 && entry.errors <= 500
-        && entry.advance is number && entry.advance >= 0 && entry.advance <= 1000000;
+        && entry.advance is number && entry.advance >= 0 && entry.advance <= 1000000
+        && (!('absenceDays' in entry) || (entry.absenceDays is int && entry.absenceDays >= 0 && entry.absenceDays <= 31));
     }
     match /users/{uid} {
       allow read, create, update: if signedIn() && request.auth.uid == uid;
@@ -95,7 +96,7 @@ service cloud.firestore {
         allow read: if signedIn();
         allow create: if signedIn() && (commonSchedule(pid) || projectOwner(pid)) && request.resource.data.createdBy == request.auth.uid && validEvent(request.resource.data);
         allow update: if signedIn() && (commonSchedule(pid) || projectOwner(pid))
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'startsAt', 'title', 'phoneNumber', 'reminderSentAt', 'type', 'description', 'recordingStartedAt', 'recordingBy', 'completedAmount', 'completedSongCount', 'quickTakeSongCount', 'quickTakeDoneSongCount', 'quickTakeSongEditHistory', 'completionNotes', 'completedAt', 'completionEditHistory', 'completionSongEditHistory', 'recorderEditHistory', 'scheduleEditHistory', 'cancellationNotes', 'cancelledAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'startsAt', 'title', 'phoneNumber', 'reminderSentAt', 'type', 'description', 'recordingStartedAt', 'recordingBy', 'completedAmount', 'completedSongCount', 'groupSize', 'quickTakeSongCount', 'quickTakeDoneSongCount', 'quickTakeSongEditHistory', 'completionNotes', 'completedAt', 'completionEditHistory', 'completionSongEditHistory', 'recorderEditHistory', 'scheduleEditHistory', 'cancellationNotes', 'cancelledAt'])
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title']) || (request.resource.data.title is string && request.resource.data.title.size() > 0))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['phoneNumber']) || (request.resource.data.phoneNumber is string && request.resource.data.phoneNumber.size() <= 20))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title', 'phoneNumber']) || (!('status' in resource.data) || resource.data.status == 'scheduled'))
@@ -122,9 +123,8 @@ service cloud.firestore {
         }
       }
       match /messages/{mid} {
-        allow read: if signedIn() && (commonSchedule(pid) || projectExists(pid));
-        allow create: if signedIn() && (commonSchedule(pid) || projectExists(pid)) && validMessage(request.resource.data);
-        allow update, delete: if false;
+        // Group messaging is retired; preserve stored history but deny access.
+        allow read, write: if false;
       }
       // Thống kê lương theo tháng của người thu (hoa hồng, lương cơ bản, số lỗi).
       match /payroll/{monthKey} {
@@ -138,28 +138,27 @@ service cloud.firestore {
           && (!request.resource.data.recorders.keys().hasAny(['Duy']) || validRecorderPayroll(request.resource.data.recorders['Duy']))
           && request.resource.data.updatedAt is timestamp;
       }
+      // Nhật ký thao tác của trợ lý AI (chỉ ghi thêm, không sửa/xóa).
+      match /aiActionLogs/{logId} {
+        allow read: if signedIn() && (commonSchedule(pid) || projectExists(pid));
+        allow create: if signedIn() && (commonSchedule(pid) || projectOwner(pid))
+          && request.resource.data.keys().hasOnly(['uid', 'kind', 'summary', 'failed', 'result', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.kind is string
+          && request.resource.data.summary is string
+          && request.resource.data.failed is bool
+          && request.resource.data.result is string
+          && request.resource.data.at is timestamp;
+        allow update, delete: if false;
+      }
     }
     match /projectInvites/{iid} {
       // Invitations are retired; keep legacy invite email addresses private.
       allow read, write: if false;
     }
-    match /directChats/{chatId} {
-      allow get: if signedIn() && directParticipant(resource.data, request.auth.uid);
-      allow list: if signedIn() && request.auth.uid in resource.data.participants;
-      allow create: if signedIn() && validDirectChat(request.resource.data) && directParticipant(request.resource.data, request.auth.uid);
-      allow update: if signedIn() && directParticipant(resource.data, request.auth.uid) && validDirectChat(request.resource.data)
-        && request.resource.data.participants == resource.data.participants
-        && (request.resource.data.lastSenderId == request.auth.uid
-          || (request.resource.data.lastMessage == null && request.resource.data.lastSenderId == null))
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt', 'lastMessage', 'lastSenderId']);
-      allow delete: if false;
-      match /messages/{messageId} {
-        allow read: if signedIn() && directParticipant(get(/databases/$(database)/documents/directChats/$(chatId)).data, request.auth.uid);
-        allow create: if signedIn() && validDirectMessage(request.resource.data, getAfter(/databases/$(database)/documents/directChats/$(chatId)).data)
-          && directParticipant(getAfter(/databases/$(database)/documents/directChats/$(chatId)).data, request.auth.uid);
-        allow update: if false;
-        allow delete: if signedIn() && directParticipant(get(/databases/$(database)/documents/directChats/$(chatId)).data, request.auth.uid);
-      }
+    match /directChats/{document=**} {
+      // Direct messaging is retired. No deletion of existing data.
+      allow read, write: if false;
     }
   }
 }

@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {GestureResponderEvent, NativeScrollEvent, NativeSyntheticEvent, PanResponder, Platform, Pressable, RefreshControl, Text} from 'react-native';
 import {useBottomTabBarHeight} from 'expo-router/js-tabs';
-import {useIsFocused, usePathname} from 'expo-router';
+import {useIsFocused} from 'expo-router';
 import {useTheme} from '@/context/ThemeContext';
 import {useSmartHideOnScroll} from '@/context/SmartHideOnScrollContext';
 import {savedScrollPosition, saveScrollPosition} from '@/lib/scrollPositions';
@@ -121,9 +121,7 @@ export function ScrollToTopButton({visible,onPress,aboveComposer=false}:{visible
 
 export function useScrollToTopButtonBottom(){
   const tabBarHeight=useBottomTabBarHeight();
-  const pathname=usePathname();
-  const isMessagesPage=pathname==='/chat'||pathname.startsWith('/chat/');
-  return isMessagesPage?22:tabBarHeight+12;
+  return tabBarHeight+12;
 }
 
 export function getTabBarContentBottomPadding(tabBarHeight:number,desktopWeb:boolean){

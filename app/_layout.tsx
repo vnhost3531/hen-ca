@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import { Alert, AppState, Platform, Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Alert, AppState, LogBox, Platform, Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {BeVietnamPro_400Regular, BeVietnamPro_600SemiBold, BeVietnamPro_800ExtraBold, useFonts} from '@expo-google-fonts/be-vietnam-pro';
 import {SafeAreaProvider,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {KeyboardAvoidingView, KeyboardProvider} from 'react-native-keyboard-controller';
@@ -33,6 +33,10 @@ import {KeyboardModalProvider,useKeyboardModalActive} from '@/context/KeyboardMo
 import {APP_DESKTOP_SIDE_BACKGROUND,APP_PAGE_OVERLAP,APP_PAGE_RADIUS} from '@/components/AppPageShell';
 import {applyWebBackground, applyWebDocumentMetadata, applyWebGlobalFont, applyWebViewportInsets} from '@/lib/webShell';
 
+// Firestore logs a benign error when background garbage collection cannot claim
+// the IndexedDB primary tab lease (one-time cache reset or a second open tab).
+LogBox.ignoreLogs(['Failed to obtain primary lease']);
+
 export default function Layout() {
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -41,7 +45,7 @@ export default function Layout() {
       const serviceWorker = 'serviceWorker' in navigator ? navigator.serviceWorker : undefined;
       const onNotificationClick = (event: MessageEvent) => {
         const message = event.data as {type?: unknown; href?: unknown} | undefined;
-        if (message?.type === 'open-chat-notification' && typeof message.href === 'string') {
+        if (message?.type === 'open-chat-notification' && typeof message.href === 'string' && /^\/projects\/[^/]+\/events\/[^/]+$/.test(message.href)) {
           router.push(message.href as Href);
         }
       };
@@ -120,9 +124,9 @@ function ThemedApp(){
   const insets=useSafeAreaInsets();
   const pathname=usePathname();
   const keyboardModalActive=useKeyboardModalActive();
-  const fullScreenChat=pathname!=='/chat'&&(pathname.startsWith('/chat/')||pathname.endsWith('/chat')||pathname.includes('/direct/'));
+  const fullScreenChat=false;
   const desktopAppPage=Platform.OS==='web'&&width>=1024&&!fullScreenChat&&!['/login','/register'].includes(pathname);
-  const isAndroidChatScreen=Platform.OS==='android'&&(pathname==='/chat'||pathname.startsWith('/chat/')||pathname.endsWith('/chat')||pathname.includes('/direct/')||(pathname.includes('/events/')&&!pathname.endsWith('/events/new')));
+  const isAndroidChatScreen=Platform.OS==='android'&&(pathname.includes('/events/')&&!pathname.endsWith('/events/new'));
   const[fontsLoaded]=useFonts({BeVietnamPro_400Regular,BeVietnamPro_600SemiBold,BeVietnamPro_800ExtraBold,...Ionicons.font});
   const[fontDefaultsApplied,setFontDefaultsApplied]=useState(false);
   useEffect(()=>{if(Platform.OS==='web')applyWebBackground(desktopAppPage?APP_DESKTOP_SIDE_BACKGROUND:colors.bg);},[colors.bg,desktopAppPage]);

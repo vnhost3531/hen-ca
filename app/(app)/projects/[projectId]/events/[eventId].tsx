@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {AppState, Platform, Text, useWindowDimensions, View} from 'react-native';
 import {useFocusEffect, useLocalSearchParams} from 'expo-router';
-import { ChatPanel } from '@/components/ChatPanel';
+import {EventComments} from '@/components/EventComments';
 import { Card, useAppStyles } from '@/components/ui';
 import {useTheme} from '@/context/ThemeContext';
 import { EVENT_LABELS, ProjectEvent } from '@/lib/types';
@@ -45,7 +45,7 @@ export default function EventDetail() {
 
   const header = <View>
     <Card style={desktopWeb?{width:'100%',maxWidth:760,alignSelf:'center'}:undefined}>
-      <Text style={{fontSize:20,fontWeight:'700',color:colors.ink}}>Khách hàng: {event.title}{event.status==='completed'&&event.type?` - ${EVENT_LABELS[event.type]}${event.type==='group'&&event.description?` (${event.description})`:''}`:''}</Text>
+      <Text style={{fontSize:20,fontWeight:'700',color:colors.ink}}>Khách hàng: {event.title}{event.status==='completed'&&event.type?` - ${EVENT_LABELS[event.type]}${event.type==='group'&&event.groupSize?`(${event.groupSize})`:''}${event.type==='group'&&event.description?` (${event.description})`:''}`:''}</Text>
       <Text style={{fontWeight:'800',color:appointmentTimeColor(event.startsAt.toDate(),now)}}>{formatVietnamDateTime(event.startsAt.toDate())}</Text>
       <View style={{borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.description,padding:12,marginTop:12,marginBottom:8}}>
         <Text style={{fontSize:14,fontWeight:'700',marginBottom:4,color:colors.ink}}>Mô tả</Text>
@@ -54,5 +54,5 @@ export default function EventDetail() {
     </Card>
   </View>;
 
-  return <View style={[s.page,{paddingBottom:0}]}><ChatPanel projectId={projectId} eventId={eventId} header={header} headerBackgroundVariant="plain" desktopCompact={desktopWeb}/></View>;
+  return <View style={[s.page,{paddingBottom:0}]}><EventComments projectId={projectId} eventId={eventId} header={header}/></View>;
 }

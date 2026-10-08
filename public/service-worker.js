@@ -6,11 +6,7 @@
 self.addEventListener('install', () => self.skipWaiting());
 
 self.addEventListener('activate', event => {
-  event.waitUntil((async () => {
-    const oldCaches = await caches.keys();
-    await Promise.all(oldCaches.map(cacheName => caches.delete(cacheName)));
-    await self.clients.claim();
-  })());
+  event.waitUntil(self.clients.claim());
 });
 
 const THREAD_DB_NAME = 'hen-ca-notification-threads';
@@ -132,18 +128,13 @@ function notificationMessageLine(notification, data) {
 }
 
 async function focusOrOpen(data) {
-  const isChatMessage = data.type === 'direct-message' || data.type === 'project-message';
-  const chatUrl = data.type === 'direct-message' && typeof data.senderId === 'string'
-    ? `/chat/direct/${encodeURIComponent(data.senderId)}?name=${encodeURIComponent(String(data.senderName ?? ''))}`
-    : data.type === 'project-message' && data.projectId === '_common'
-      ? '/chat/group'
-      : data.type === 'project-message' && typeof data.projectId === 'string'
-        ? `/projects/${encodeURIComponent(data.projectId)}/chat`
-        : data.projectId && data.projectId !== '_common'
-          ? `/projects/${encodeURIComponent(String(data.projectId))}`
-          : data.projectId
-            ? '/schedule'
-            : '/';
+  if(data.type==='direct-message'||data.type==='project-message')return;
+  const isChatMessage = data.type === 'event-comment';
+  const chatUrl = isChatMessage && data.projectId && data.eventId
+    ? `/projects/${encodeURIComponent(String(data.projectId))}/events/${encodeURIComponent(String(data.eventId))}`
+    : data.projectId && data.projectId !== '_common'
+      ? `/projects/${encodeURIComponent(String(data.projectId))}`
+      : '/schedule';
 
   const all = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
   for (const client of all) {
@@ -172,6 +163,7 @@ function soundFor(data) {
 }
 
 async function showPushNotification(notification, data) {
+  if(data.type==='direct-message'||data.type==='project-message')return;
   const title = notification.title ?? 'Hẹn Ca';
   const threadKey = chatThreadKey(data);
   const notificationData = threadKey && typeof data.notificationId !== 'string'

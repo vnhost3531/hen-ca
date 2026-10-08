@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef,type ReactNode} from 'react';
 import {Animated,Easing,Platform,View,type StyleProp,type ViewStyle} from 'react-native';
 import {usePathname} from 'expo-router';
 
-const MAIN_TAB_PATHS=['/schedule','/projects','/chat','/payroll','/settings'];
+const MAIN_TAB_PATHS=['/schedule','/projects','/payroll','/audio-detector','/settings'];
 const mainTabForPath=(pathname:string)=>MAIN_TAB_PATHS.find(path=>pathname===path||pathname.startsWith(`${path}/`));
 
 export function WebRouteFade({children,style}:{children:ReactNode;style?:StyleProp<ViewStyle>}){
