@@ -26,6 +26,14 @@ service cloud.firestore {
         && data.recipientId is string && data.recipientId != request.auth.uid && directParticipant(chat, data.recipientId)
         && data.body is string && data.body.size() > 0 && data.body.size() <= 1000 && data.createdAt is timestamp;
     }
+    function validDateRange(data) {
+      return !('allDay' in data) && !('endsAt' in data)
+        || ('allDay' in data && data.allDay == true && 'endsAt' in data
+          && data.endsAt is timestamp && data.startsAt is timestamp
+        && validDateRange(data)
+          && data.endsAt >= data.startsAt + duration.value(2, 'd')
+          && data.endsAt <= data.startsAt + duration.value(63, 'd'));
+    }
     function validEvent(data) {
       // durationMinutes and groupNotes are retired: still accepted when present so
       // older app builds keep working, but never required by the current client.
@@ -96,7 +104,8 @@ service cloud.firestore {
         allow read: if signedIn();
         allow create: if signedIn() && (commonSchedule(pid) || projectOwner(pid)) && request.resource.data.createdBy == request.auth.uid && validEvent(request.resource.data);
         allow update: if signedIn() && (commonSchedule(pid) || projectOwner(pid))
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'startsAt', 'title', 'phoneNumber', 'reminderSentAt', 'type', 'description', 'recordingStartedAt', 'recordingBy', 'completedAmount', 'completedSongCount', 'groupSize', 'quickTakeSongCount', 'quickTakeDoneSongCount', 'quickTakeSongEditHistory', 'completionNotes', 'completedAt', 'completionEditHistory', 'completionSongEditHistory', 'recorderEditHistory', 'scheduleEditHistory', 'cancellationNotes', 'cancelledAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'startsAt', 'allDay', 'endsAt', 'title', 'phoneNumber', 'reminderSentAt', 'type', 'description', 'recordingStartedAt', 'recordingBy', 'completedAmount', 'completedSongCount', 'groupSize', 'quickTakeSongCount', 'quickTakeDoneSongCount', 'quickTakeSongEditHistory', 'completionNotes', 'completedAt', 'completionEditHistory', 'completionSongEditHistory', 'recorderEditHistory', 'scheduleEditHistory', 'cancellationNotes', 'cancelledAt'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['allDay', 'endsAt', 'startsAt']) || (validDateRange(request.resource.data) && (!('status' in resource.data) || resource.data.status == 'scheduled') && request.resource.data.status == 'scheduled'))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title']) || (request.resource.data.title is string && request.resource.data.title.size() > 0))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['phoneNumber']) || (request.resource.data.phoneNumber is string && request.resource.data.phoneNumber.size() <= 20))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title', 'phoneNumber']) || (!('status' in resource.data) || resource.data.status == 'scheduled'))

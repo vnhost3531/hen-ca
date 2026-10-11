@@ -1,3 +1,4 @@
+import {eventDateLabel,isMultiDayEvent} from '@/lib/multiDayEvents';
 import {
   addDoc, arrayUnion,
   type Query, type DocumentData,
@@ -76,8 +77,17 @@ export async function deleteEventsOnDate(projectId:string,date:Date){
   const deleted=await Promise.all(matching.map(event=>deleteEventFromClient(projectId,event.id)));
   return {deletedCount:deleted.reduce((count,result)=>count+result.deletedCount,0)};
 }
-export async function createEvent(projectId:string,uid:string,input:EventInput){const v=normalizeEvent(input);const latestAllowedDay=vietnamDayNumber(vietnamPickerDateToInstant(vietnamPickerDateAfterMonths(2)));if(vietnamDayNumber(v.startsAt)>latestAllowedDay)throw new Error('Không thể tạo lịch hẹn quá hai tháng kể từ hôm nay.');return addDoc(collection(db,'projects',projectId,'events'),{...v,type:v.type??'solo',startsAt:Timestamp.fromDate(v.startsAt),createdBy:uid,createdPlatform:Platform.OS==='web'?'web':'native',createdAt:serverTimestamp(),reminderSentAt:null,status:'scheduled'});}
-export async function editScheduledEvent(projectId:string,eventId:string,input:{title:string;phoneNumber:string;startsAt:Date;startsAtChanged:boolean;description:string;type:EventType}){
+export async function createEvent(projectId:string,uid:string,input:EventInput){
+  const v=normalizeEvent(input);
+  const errors=validateEvent(v);
+  if(errors.length)throw new Error(errors.join('\n'));
+  const latestAllowedDay=vietnamDayNumber(vietnamPickerDateToInstant(vietnamPickerDateAfterMonths(2)));
+  const lastDay=vietnamDayNumber(v.allDay&&v.endsAt?new Date(v.endsAt.getTime()-1):v.startsAt);
+  if(lastDay>latestAllowedDay)throw new Error('Không thể tạo lịch hẹn quá hai tháng kể từ hôm nay.');
+  if(v.allDay&&vietnamDayNumber(v.startsAt)<vietnamDayNumber(new Date()))throw new Error('Ngày bắt đầu không được ở quá khứ.');
+  return addDoc(collection(db,'projects',projectId,'events'),{...v,type:v.type??'solo',startsAt:Timestamp.fromDate(v.startsAt),...(v.allDay&&v.endsAt?{endsAt:Timestamp.fromDate(v.endsAt)}:{}),createdBy:uid,createdPlatform:Platform.OS==='web'?'web':'native',createdAt:serverTimestamp(),reminderSentAt:null,status:'scheduled'});
+}
+export async function editScheduledEvent(projectId:string,eventId:string,input:{title:string;phoneNumber:string;startsAt:Date;startsAtChanged:boolean;description:string;type:EventType;allDay?:boolean;endsAt?:Date}){
   const value=normalizeEvent(input);
   const errors=validateEvent(value);
   if(errors.length)throw new Error(errors.join('\n'));
@@ -86,6 +96,7 @@ export async function editScheduledEvent(projectId:string,eventId:string,input:{
     const event=await transaction.get(eventRef);
     if(!event.exists())throw new Error('Không tìm thấy lịch hẹn.');
     const current=event.data();
+    if(current.allDay===true&&!input.allDay&&input.startsAtChanged)throw new Error('Hãy dùng biểu mẫu khoảng ngày để sửa ngày của lịch nhiều ngày.');
     const update:Record<string,unknown>={};
     if(String(current.title??'')!==value.title)update.title=value.title;
     if(String(current.phoneNumber??'')!==value.phoneNumber)update.phoneNumber=value.phoneNumber;
@@ -96,44 +107,53 @@ export async function editScheduledEvent(projectId:string,eventId:string,input:{
       update.startsAt=Timestamp.fromDate(value.startsAt);
       update.reminderSentAt=null;
     }
+    if(input.allDay&&value.endsAt){
+      if(vietnamDayNumber(new Date(value.endsAt.getTime()-1))>vietnamDayNumber(vietnamPickerDateToInstant(vietnamPickerDateAfterMonths(2))))throw new Error('Ngày kết thúc phải nằm trong hai tháng tới.');
+      if(current.allDay!==true)update.allDay=true;
+      if((current.endsAt as Timestamp|undefined)?.toMillis()!==value.endsAt.getTime())update.endsAt=Timestamp.fromDate(value.endsAt);
+    }
     if(!Object.keys(update).length)return;
     transaction.update(eventRef,{...update,status:'scheduled',scheduleEditHistory:arrayUnion({editedAt:Timestamp.now()})});
   });
 }
-export async function setEventStatus(projectId:string,eventId:string,status:'cancelled'|'not-arrived',cancellationNotes?:string,eventDetails?:{title:string;startsAt:Date}){
+export async function setEventStatus(projectId:string,eventId:string,status:'cancelled'|'not-arrived',cancellationNotes?:string,eventDetails?:{title:string;startsAt:Date;dateLabel?:string}){
   if(status==='cancelled'){
     const notes=cancellationNotes?.trim()??'';
     if(notes.length>500)throw new Error('Chú thích hủy tối đa 500 ký tự.');
     const eventRef=doc(db,'projects',projectId,'events',eventId);
     let title=eventDetails?.title;
     let startsAt=eventDetails?.startsAt;
+  let dateLabel=eventDetails?.dateLabel;
     if(!title||!startsAt){
       const event=await getDoc(eventRef);
       if(!event.exists())throw new Error('Không tìm thấy lịch hẹn.');
       title=String(event.get('title')??'Khách hàng');
       startsAt=(event.get('startsAt') as Timestamp).toDate();
+    if(isMultiDayEvent(event.data() as ProjectEvent))dateLabel=eventDateLabel(event.data() as ProjectEvent);
     }
     await updateDoc(eventRef,{status,cancellationNotes:notes,cancelledAt:serverTimestamp()});
     void cancelEventReminderLocally(projectId,eventId).catch(error=>console.info('Lịch đã hủy; chưa hủy được nhắc cục bộ.',error));
-    void sendEventCancelledPush(projectId,eventId,title!,startsAt!).catch(error=>console.info('Lịch đã hủy; thông báo sẽ không làm thay đổi kết quả hủy.',error));
+    void sendEventCancelledPush(projectId,eventId,title!,startsAt!,dateLabel).catch(error=>console.info('Lịch đã hủy; thông báo sẽ không làm thay đổi kết quả hủy.',error));
     return;
   }
   await updateDoc(doc(db,'projects',projectId,'events',eventId),{status});
 }
-export async function restoreCancelledEvent(projectId:string,eventId:string,eventDetails?:{title:string;startsAt:Date}){
+export async function restoreCancelledEvent(projectId:string,eventId:string,eventDetails?:{title:string;startsAt:Date;dateLabel?:string}){
   const eventRef=doc(db,'projects',projectId,'events',eventId);
   let title=eventDetails?.title;
   let startsAt=eventDetails?.startsAt;
+  let dateLabel=eventDetails?.dateLabel;
   if(!title||!startsAt){
     const event=await getDoc(eventRef);
     if(!event.exists())throw new Error('Không tìm thấy lịch hẹn.');
     title=String(event.get('title')??'Khách hàng');
     startsAt=(event.get('startsAt') as Timestamp).toDate();
+    if(isMultiDayEvent(event.data() as ProjectEvent))dateLabel=eventDateLabel(event.data() as ProjectEvent);
   }
   await updateDoc(eventRef,{status:'scheduled',cancellationNotes:deleteField(),cancelledAt:deleteField()});
   const uid=auth.currentUser?.uid;
-  void notifyEventRestoredLocally(title!,startsAt!).catch(error=>console.info('Lịch đã được khôi phục; thông báo cục bộ sẽ không làm thay đổi kết quả khôi phục.',error));
-  void sendEventRestoredPush(projectId,eventId,title!,startsAt!,uid).catch(error=>console.info('Lịch đã được khôi phục; thông báo sẽ không làm thay đổi kết quả khôi phục.',error));
+  void notifyEventRestoredLocally(title!,startsAt!,dateLabel).catch(error=>console.info('Lịch đã được khôi phục; thông báo cục bộ sẽ không làm thay đổi kết quả khôi phục.',error));
+  void sendEventRestoredPush(projectId,eventId,title!,startsAt!,uid,dateLabel).catch(error=>console.info('Lịch đã được khôi phục; thông báo sẽ không làm thay đổi kết quả khôi phục.',error));
 }
 export async function startRecording(projectId:string,eventId:string,recordingBy:string,form?:{type:EventType;description:string}){
   if(!projectId||!eventId)throw new Error('Không tìm thấy lịch hẹn.');
@@ -256,6 +276,9 @@ export function subscribeEventsInRange(
     query(events,where('startsAt','>=',Timestamp.fromDate(startAt)),where('startsAt','<',Timestamp.fromDate(endAt)),orderBy('startsAt')),
     cb,onError
   );
+}
+export function subscribeMultiDayEvents(projectId:string,from:Date,cb:(events:ProjectEvent[])=>void,onError?:(error:Error)=>void){
+  return subscribeFreshSchedule(query(collection(db,'projects',projectId,'events'),where('endsAt','>',Timestamp.fromDate(from))),cb,onError);
 }
 export function subscribeCompletedEventsInRange(
   projectId:string,

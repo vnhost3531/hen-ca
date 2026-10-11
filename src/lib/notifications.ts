@@ -272,7 +272,8 @@ export async function unregisterPushTokens(uid: string) {
   }
 }
 
-function notificationCustomerTitle(title: string, startsAt: Date) {
+function notificationCustomerTitle(title: string, startsAt: Date, dateLabel?: string) {
+  if(dateLabel)return `${dateLabel} - ${title}`;
   const date = new Intl.DateTimeFormat('en-GB',{timeZone:VIETNAM_TIME_ZONE,day:'2-digit',month:'2-digit',year:'numeric'}).format(startsAt);
   const time = new Intl.DateTimeFormat('en-GB',{timeZone:VIETNAM_TIME_ZONE,hour:'2-digit',minute:'2-digit',hour12:false}).format(startsAt);
   return `${time} - ${date} - ${title}`;
@@ -329,25 +330,25 @@ export async function sendEventPushToAllUsers(
   });
 }
 
-export async function sendEventCancelledPush(projectId: string, eventId: string, title: string, startsAt: Date) {
+export async function sendEventCancelledPush(projectId: string, eventId: string, title: string, startsAt: Date, dateLabel?: string) {
   const [tokens, webTokens] = await Promise.all([appPushTokens(), appWebPushTokens()]);
   if (tokens.length) {
     await sendAppPush(tokens.map(to => ({
-      to, title:'Khách hủy', body:`Khách hủy: ${notificationCustomerTitle(title,startsAt)}`,
+      to, title:'Khách hủy', body:`Khách hủy: ${notificationCustomerTitle(title,startsAt,dateLabel)}`,
       sound:ALARM_SOUND, channelId:ALARM_CHANNEL_ID,
       data:{kind:'event-cancelled',projectId,eventId},
     })));
   }
   if (webTokens.length) {
     await sendWebPush(webTokens.map(to => ({
-      to, title:'Khách hủy', body:`Khách hủy: ${notificationCustomerTitle(title,startsAt)}`,
+      to, title:'Khách hủy', body:`Khách hủy: ${notificationCustomerTitle(title,startsAt,dateLabel)}`,
       data:{kind:'event-cancelled',projectId,eventId},
     })));
   }
 }
-export async function notifyEventRestoredLocally(title: string, startsAt: Date) {
+export async function notifyEventRestoredLocally(title: string, startsAt: Date, dateLabel?: string) {
   if (WEB) {
-    showWebNotification('Khách đã trở lại', {body: `Khách đã trở lại: ${notificationCustomerTitle(title,startsAt)}`, sound: '/sounds/custom_sound.wav'});
+    showWebNotification('Khách đã trở lại', {body: `Khách đã trở lại: ${notificationCustomerTitle(title,startsAt,dateLabel)}`, sound: '/sounds/custom_sound.wav'});
     return;
   }
   const permission = await Notifications.getPermissionsAsync();
@@ -357,13 +358,13 @@ export async function notifyEventRestoredLocally(title: string, startsAt: Date) 
   if (status !== 'granted') return;
   await ensureAlarmChannel();
   await Notifications.scheduleNotificationAsync({
-    content: {title: 'Khách đã trở lại', body: `Khách đã trở lại: ${notificationCustomerTitle(title,startsAt)}`, sound: ALARM_SOUND},
+    content: {title: 'Khách đã trở lại', body: `Khách đã trở lại: ${notificationCustomerTitle(title,startsAt,dateLabel)}`, sound: ALARM_SOUND},
     trigger: Platform.OS === 'android'
       ? {type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, channelId: ALARM_CHANNEL_ID}
       : null,
   });
 }
-export async function sendEventRestoredPush(projectId: string, eventId: string, title: string, startsAt: Date, excludeUid?: string) {
+export async function sendEventRestoredPush(projectId: string, eventId: string, title: string, startsAt: Date, excludeUid?: string, dateLabel?: string) {
   const [tokens, webTokens] = await Promise.all([
     appPushTokens(excludeUid),
     appWebPushTokens(excludeUid),
@@ -372,7 +373,7 @@ export async function sendEventRestoredPush(projectId: string, eventId: string, 
     await sendAppPush(tokens.map(to => ({
       to,
       title: 'Khách đã trở lại',
-      body: `Khách đã trở lại: ${notificationCustomerTitle(title,startsAt)}`,
+      body: `Khách đã trở lại: ${notificationCustomerTitle(title,startsAt,dateLabel)}`,
       sound: ALARM_SOUND,
       channelId: ALARM_CHANNEL_ID,
       data: {kind: 'event-restored', projectId, eventId},
@@ -382,7 +383,7 @@ export async function sendEventRestoredPush(projectId: string, eventId: string, 
     await sendWebPush(webTokens.map(to => ({
       to,
       title: 'Khách đã trở lại',
-      body: `Khách đã trở lại: ${notificationCustomerTitle(title,startsAt)}`,
+      body: `Khách đã trở lại: ${notificationCustomerTitle(title,startsAt,dateLabel)}`,
       data: {kind: 'event-restored', projectId, eventId},
     })));
   }

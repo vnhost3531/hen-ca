@@ -30,7 +30,7 @@ const reminderQueue = getFunctions().taskQueue<ReminderTask>(REMINDER_QUEUE);
 const db = getFirestore();
 
 function isScheduledEvent(value: FirebaseFirestore.DocumentData) {
-  return (value.status ?? 'scheduled') === 'scheduled'
+  return value.allDay !== true && (value.status ?? 'scheduled') === 'scheduled'
     && value.startsAt instanceof Timestamp
     && value.reminderSentAt == null;
 }
