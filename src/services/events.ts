@@ -18,9 +18,44 @@ import {httpsCallable} from 'firebase/functions';
 
 export const COMMON_EVENTS_PROJECT_ID = '_common';
 
+function isBillingOrFunctionUnavailable(error:unknown){
+  const value=(error??{}) as {code?:string;message?:string};
+  return value.code==='functions/internal' || value.code==='functions/unavailable' || /billing is disabled|service unavailable|function.*unavailable/i.test(value.message??'');
+}
+
+// Billing outages must not make the primary delete action impossible. This
+// fallback is intentionally limited to operations allowed by Firestore Rules
+// (the callable also supports deleting an event created by a project member).
+async function deleteArchivedEventDirectly(projectId:string,eventId:string,deletionNote?:string){
+  const uid=auth.currentUser?.uid;
+  if(!uid)throw new Error('Bạn cần đăng nhập.');
+  const eventRef=doc(db,'projects',projectId,'events',eventId);
+  const trashRef=doc(collection(db,'users',uid,'eventTrash'));
+  return runTransaction(db,async transaction=>{
+    const event=await transaction.get(eventRef);
+    if(!event.exists())return {deletedCount:0};
+    if(projectId!=='_common'){
+      const project=await transaction.get(doc(db,'projects',projectId));
+      if(!project.exists()||project.get('ownerId')!==uid)throw new Error('Chỉ chủ dự án mới có thể xóa lịch khi máy chủ chức năng tạm thời không khả dụng.');
+    }
+    const value=event.data();
+    const note=deletionNote?.trim()??'';
+    if(note.length>500)throw new Error('Chú thích xóa tối đa 500 ký tự.');
+    transaction.set(trashRef,{projectId,eventId,title:String(value.title??'Lịch hẹn'),event:value,...(note?{deletionNote:note}:{}),deletedAt:serverTimestamp(),...(value.status==='completed'?{}:{expiresAt:Timestamp.fromMillis(Date.now()+24*60*60*1000)})});
+    transaction.delete(eventRef);
+    return {deletedCount:1};
+  });
+}
+
 async function deleteEventFromClient(projectId:string,eventId:string,deletionNote?:string){
   const remove=httpsCallable<{projectId:string;eventId:string;archive:true;deletionNote?:string},{deletedCount:number}>(functions,'deleteEvents');
-  const result=await remove({projectId,eventId,archive:true,...(deletionNote?{deletionNote}: {})});
+  let result;
+  try{
+    result=await remove({projectId,eventId,archive:true,...(deletionNote?{deletionNote}: {})});
+  }catch(error){
+    if(!isBillingOrFunctionUnavailable(error))throw error;
+    result={data:await deleteArchivedEventDirectly(projectId,eventId,deletionNote)};
+  }
   void cancelEventReminderLocally(projectId,eventId).catch(error=>console.info('Lịch đã xóa; chưa hủy được nhắc cục bộ.',error));
   return result.data;
 }
