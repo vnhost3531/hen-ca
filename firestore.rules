@@ -30,7 +30,6 @@ service cloud.firestore {
       return !('allDay' in data) && !('endsAt' in data)
         || ('allDay' in data && data.allDay == true && 'endsAt' in data
           && data.endsAt is timestamp && data.startsAt is timestamp
-        && validDateRange(data)
           && data.endsAt >= data.startsAt + duration.value(2, 'd')
           && data.endsAt <= data.startsAt + duration.value(63, 'd'));
     }
@@ -39,6 +38,7 @@ service cloud.firestore {
       // older app builds keep working, but never required by the current client.
       return data.title is string && data.title.size() > 0
         && data.startsAt is timestamp
+        && validDateRange(data)
         && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20))
         && (!('durationMinutes' in data) || (data.durationMinutes is int && data.durationMinutes > 0))
         && data.description is string && data.description.size() <= 100
